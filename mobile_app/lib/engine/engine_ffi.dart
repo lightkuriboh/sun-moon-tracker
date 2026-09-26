@@ -346,17 +346,16 @@ class LandscapeEngineBridge {
 
   // --- Dart Fallback Algorithms ---
   static double _julianDate(DateTime d, int h, int min, double utcOffset) {
-    double totalH = h + min / 60.0 - utcOffset;
     int y = d.year;
     int m = d.month;
-    int day = d.day;
-    while (totalH >= 24.0) { totalH -= 24.0; day += 1; }
-    while (totalH < 0.0) { totalH += 24.0; day -= 1; }
-    if (m <= 2) { y -= 1; m += 12; }
+    if (m <= 2) {
+      y -= 1;
+      m += 12;
+    }
     final a = y ~/ 100;
     final b = 2 - a + (a ~/ 4);
-    double jd = (365.25 * (y + 4716)).floor() + (30.6001 * (m + 1)).floor() + day + b - 1524.5;
-    return jd + totalH / 24.0;
+    final jd = (365.25 * (y + 4716)).floor() + (30.6001 * (m + 1)).floor() + d.day + b - 1524.5;
+    return jd + (h + min / 60.0 - utcOffset) / 24.0;
   }
 
   static CelestialPosition _dartSunPosition(DateTime d, int h, int min, double utcOffset, double lat, double lon) {

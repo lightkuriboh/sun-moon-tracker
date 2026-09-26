@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
@@ -27,7 +28,7 @@ class ARCameraView extends StatefulWidget {
     required this.sunTrajectory,
     required this.moonTrajectory,
     required this.currentTimeStr,
-    required this.currentMinuteOfDay,
+    this.currentMinuteOfDay = 720,
     this.showSun = true,
     this.showMoon = true,
     this.showGrid = true,
@@ -43,21 +44,26 @@ class _ARCameraViewState extends State<ARCameraView> {
   CameraController? _cameraController;
   bool _isCameraReady = false;
 
-  // Orientation — smoothed display values
+  // Stream Subscriptions & Timers for cleanup and jitter prevention
+  StreamSubscription<CompassEvent>? _compassSub;
+  StreamSubscription<AccelerometerEvent>? _accelSub;
+  Timer? _smoothTimer;
+
+  // Target values from hardware sensors
+  double _targetHeading = 180.0;
+  double _targetPitch = 10.0;
+  double _targetRoll = 0.0;
+
+  // Filtered values (smoothed via low-pass EMA filter)
   double _heading = 180.0; // 0 = N, 90 = E, 180 = S, 270 = W
   double _pitch = 10.0;    // 0 = horizon, 90 = zenith, -90 = nadir
   double _roll = 0.0;
   bool _isDragging = false;
 
-  // Low-pass filter: keep track of whether the first sensor reading has been
-  // applied so we snap to the true value immediately instead of lerping from
-  // the arbitrary default.
+  // Track whether initial sensor readings have arrived so we snap immediately
+  // instead of lerping from the default values.
   bool _headingInitialized = false;
   bool _pitchRollInitialized = false;
-
-  // Smoothing coefficient: 0 = frozen, 1 = no smoothing.
-  // 0.15 gives a comfortable lag without visible lag on fast pans.
-  static const double _kAlpha = 0.15;
 
   @override
   void initState() {
@@ -96,74 +102,86 @@ class _ARCameraViewState extends State<ARCameraView> {
   }
 
   void _initSensors() {
-    // ── Compass ──────────────────────────────────────────────────────────────
-    // Apply a low-pass filter with angle-unwrapping so we never interpolate
-    // the wrong way around the 0°/360° seam (e.g. 359° → 1° should move +2°,
-    // not spin −358°).
-    FlutterCompass.events?.listen((CompassEvent event) {
+    // 1. Compass listener (updates target heading without raw setState jitter)
+    _compassSub = FlutterCompass.events?.listen((CompassEvent event) {
       if (!_isDragging && event.heading != null && mounted) {
-        final raw = (event.heading! + 360) % 360;
-        setState(() {
-          if (!_headingInitialized) {
-            // Snap immediately on the very first reading so the overlay
-            // doesn't slide in from the default 180° south.
-            _heading = raw;
-            _headingInitialized = true;
-          } else {
-            // Unwrap the delta so we always take the short arc.
-            double delta = raw - _heading;
-            if (delta > 180) delta -= 360;
-            if (delta < -180) delta += 360;
-            _heading = (_heading + delta * _kAlpha + 360) % 360;
-          }
-        });
+        final raw = (event.heading! + 360.0) % 360.0;
+        _targetHeading = raw;
+        if (!_headingInitialized) {
+          _heading = raw;
+          _headingInitialized = true;
+        }
       }
     });
 
-    // ── Accelerometer for pitch / roll ───────────────────────────────────────
-    // The raw accelerometer stream includes both gravity AND linear hand
-    // motion.  A low-pass filter (alpha ≈ 0.15) attenuates the motion
-    // transients while tracking slow tilts accurately.
-    accelerometerEventStream().listen((AccelerometerEvent event) {
+    // 2. Accelerometer listener (stable elevation pitch & roll in portrait camera view)
+    _accelSub = accelerometerEventStream().listen((AccelerometerEvent event) {
       if (!_isDragging && mounted) {
-        // Normalised gravity vector magnitude (avoids division by zero)
         final mag = math.sqrt(
           event.x * event.x + event.y * event.y + event.z * event.z,
         );
-        if (mag < 0.5) return; // ignore near-zero (free-fall / violent shaking)
+        if (mag < 0.5) return; // Ignore free-fall / violent shock
 
-        // Pitch (elevation above horizon):
-        //   In portrait mode with screen facing the user the camera points away
-        //   from the user.  Gravity is mostly on the -Y axis when the phone is
-        //   upright (horizon view).  Tilting the top of the phone toward zenith
-        //   shifts gravity onto the -Z axis (toward the back of the phone).
-        //   Using the Z-component projection gives a stable 0° at the horizon.
-        final rawPitch =
-            (math.asin((-event.z / mag).clamp(-1.0, 1.0)) * 180.0 / math.pi)
-                .clamp(-85.0, 85.0);
+        // Portrait mode with screen toward user and camera lens on back pointing away:
+        // - At horizon upright: gravity reaction is on +Y axis (y ≈ 9.8, z ≈ 0) => pitch = 0°
+        // - Tilting up to zenith: gravity shifts to -Z axis (y ≈ 0, z ≈ -9.8) => pitch = +90°
+        // - Tilting down to nadir: gravity shifts to +Z axis (y ≈ 0, z ≈ +9.8) => pitch = -90°
+        final pitchDeg = math.atan2(-event.z, event.y) * 180.0 / math.pi;
 
-        // Roll (rotation around the camera optical axis):
-        //   atan2(x, y) gives 0° when the phone is upright in portrait,
-        //   positive values when tilted clockwise (right edge down).
-        final rawRoll =
-            (math.atan2(event.x, event.y) * 180.0 / math.pi).clamp(-90.0, 90.0);
+        // Roll: rotation around optical axis (event.x is lateral tilt)
+        final rollDeg = math.atan2(event.x, event.y) * 180.0 / math.pi;
 
-        setState(() {
-          if (!_pitchRollInitialized) {
-            _pitch = rawPitch;
-            _roll = rawRoll;
-            _pitchRollInitialized = true;
-          } else {
-            _pitch += (rawPitch - _pitch) * _kAlpha;
-            _roll += (rawRoll - _roll) * _kAlpha;
-          }
-        });
+        final rawPitch = pitchDeg.clamp(-85.0, 85.0);
+        final rawRoll = rollDeg.clamp(-90.0, 90.0);
+
+        _targetPitch = rawPitch;
+        _targetRoll = rawRoll;
+
+        if (!_pitchRollInitialized) {
+          _pitch = rawPitch;
+          _roll = rawRoll;
+          _pitchRollInitialized = true;
+        }
       }
+    });
+
+    // 3. 50 FPS Low-Pass Sensor Smoothing Ticker
+    // Decouples high-frequency sensor noise from the UI, completely eliminating jarring and vibrating
+    _smoothTimer = Timer.periodic(const Duration(milliseconds: 20), (_) {
+      if (_isDragging || !mounted) return;
+
+      // Shortest angular difference for heading (handles 0°/360° boundary smoothly)
+      double dHeading = (_targetHeading - _heading) % 360.0;
+      if (dHeading > 180.0) dHeading -= 360.0;
+      if (dHeading < -180.0) dHeading += 360.0;
+
+      final dPitch = _targetPitch - _pitch;
+      final dRoll = _targetRoll - _roll;
+
+      // Deadband: ignore micro-tremors below 0.05 degrees to avoid redundant paints
+      if (dHeading.abs() < 0.05 && dPitch.abs() < 0.05 && dRoll.abs() < 0.05) {
+        return;
+      }
+
+      // Exponential Moving Average (alpha 0.18 provides immediate responsiveness with buttery smoothness)
+      const double alpha = 0.18;
+      final newHeading = (_heading + dHeading * alpha + 360.0) % 360.0;
+      final newPitch = (_pitch + dPitch * alpha).clamp(-85.0, 85.0);
+      final newRoll = (_roll + dRoll * alpha).clamp(-90.0, 90.0);
+
+      setState(() {
+        _heading = newHeading;
+        _pitch = newPitch;
+        _roll = newRoll;
+      });
     });
   }
 
   @override
   void dispose() {
+    _compassSub?.cancel();
+    _accelSub?.cancel();
+    _smoothTimer?.cancel();
     _cameraController?.dispose();
     super.dispose();
   }
@@ -176,6 +194,8 @@ class _ARCameraViewState extends State<ARCameraView> {
         setState(() {
           _heading = (_heading - details.delta.dx * 0.25 + 360) % 360;
           _pitch = (_pitch + details.delta.dy * 0.25).clamp(-85.0, 85.0);
+          _targetHeading = _heading;
+          _targetPitch = _pitch;
         });
       },
       onPanEnd: (_) => _isDragging = false,
@@ -312,6 +332,11 @@ class AROverlayPainter extends CustomPainter {
 
   static const double fovH = 65.0; // Horizontal field of view in degrees
 
+  // Precomputed camera basis vectors in ENU (East-North-Up) world frame
+  late final double _fx, _fy, _fz; // Forward optical axis
+  late final double _rx, _ry, _rz; // Camera Right vector
+  late final double _ux, _uy, _uz; // Camera Up vector
+
   AROverlayPainter({
     required this.heading,
     required this.pitch,
@@ -322,37 +347,73 @@ class AROverlayPainter extends CustomPainter {
     required this.sunTrajectory,
     required this.moonTrajectory,
     required this.currentTimeStr,
-    required this.currentMinuteOfDay,
+    this.currentMinuteOfDay = 720,
     required this.showSun,
     required this.showMoon,
     required this.showGrid,
-  });
+  }) {
+    final hR = heading * math.pi / 180.0;
+    final pR = pitch * math.pi / 180.0;
+    final rR = roll * math.pi / 180.0;
 
+    // Optical forward axis in ENU
+    _fx = math.cos(pR) * math.sin(hR);
+    _fy = math.cos(pR) * math.cos(hR);
+    _fz = math.sin(pR);
+
+    // Unrolled up and right vectors
+    final u0x = -math.sin(pR) * math.sin(hR);
+    final u0y = -math.sin(pR) * math.cos(hR);
+    final u0z = math.cos(pR);
+
+    final r0x = math.cos(hR);
+    final r0y = -math.sin(hR);
+    final r0z = 0.0;
+
+    // Apply roll around camera forward axis
+    final cosR = math.cos(rR);
+    final sinR = math.sin(rR);
+
+    _rx = cosR * r0x + sinR * u0x;
+    _ry = cosR * r0y + sinR * u0y;
+    _rz = cosR * r0z + sinR * u0z;
+
+    _ux = -sinR * r0x + cosR * u0x;
+    _uy = -sinR * r0y + cosR * u0y;
+    _uz = -sinR * r0z + cosR * u0z;
+  }
+
+  /// True 3D Pinhole Camera Perspective Projection.
+  /// Converts spherical horizontal coordinates (Azimuth, Altitude) to 2D screen coordinates.
+  /// Correctly handles any pitch, heading, and roll without distortion or gimbal lock.
   Offset? _project(double az, double alt, Size size) {
-    double dAz = az - heading;
-    while (dAz > 180) {
-      dAz -= 360;
-    }
-    while (dAz < -180) {
-      dAz += 360;
-    }
+    final azR = az * math.pi / 180.0;
+    final altR = alt * math.pi / 180.0;
+    final xw = math.cos(altR) * math.sin(azR);
+    final yw = math.cos(altR) * math.cos(azR);
+    final zw = math.sin(altR);
 
-    final dAlt = alt - pitch;
-    if (dAz.abs() > 95 || dAlt.abs() > 85) return null;
+    // Camera space coordinates via dot product with camera basis vectors
+    final xc = xw * _rx + yw * _ry + zw * _rz;
+    final yc = xw * _ux + yw * _uy + zw * _uz;
+    final zc = xw * _fx + yw * _fy + zw * _fz;
+
+    // Strictly reject points behind or flush with the camera lens plane
+    if (zc <= 0.05) return null;
 
     final fovHRad = fovH * math.pi / 180.0;
-    final fovVRad = fovHRad * (size.height / size.width);
+    final f = (size.width / 2.0) / math.tan(fovHRad / 2.0);
 
-    final dAzRad = dAz * math.pi / 180.0;
-    final dAltRad = dAlt * math.pi / 180.0;
+    final px = (size.width / 2.0) + (xc / zc) * f;
+    final py = (size.height / 2.0) - (yc / zc) * f;
 
-    final xNorm = math.tan(dAzRad) / math.tan(fovHRad / 2.0);
-    final yNorm = math.tan(dAltRad) / math.tan(fovVRad / 2.0);
+    // Bounded coordinates check to prevent extreme off-screen overflows
+    if (px < -size.width * 2 || px > size.width * 3 ||
+        py < -size.height * 2 || py > size.height * 3) {
+      return null;
+    }
 
-    return Offset(
-      (size.width / 2) + xNorm * (size.width / 2),
-      (size.height / 2) - yNorm * (size.height / 2),
-    );
+    return Offset(px, py);
   }
 
   @override
@@ -364,20 +425,20 @@ class AROverlayPainter extends CustomPainter {
 
     if (showSun && sunTrajectory.isNotEmpty) {
       _drawTrajectory(canvas, size, sunTrajectory, const Color(0xFFFFB703), true);
-      _drawCurrentTimeMarker(canvas, size, sunTrajectory, const Color(0xFFFFB703));
     }
 
     if (showMoon && moonTrajectory.isNotEmpty) {
       _drawTrajectory(canvas, size, moonTrajectory, const Color(0xFF38BDF8), false);
-      _drawCurrentTimeMarker(canvas, size, moonTrajectory, const Color(0xFF38BDF8));
     }
 
     if (showSun) {
-      _drawSun(canvas, size);
+      _drawCurrentMarker(canvas, size, sunPosition, const Color(0xFFFFB703), "Sun", true);
+      _drawOffscreenPointer(canvas, size, sunPosition, const Color(0xFFFFB703), "Sun", true);
     }
 
     if (showMoon) {
-      _drawMoon(canvas, size);
+      _drawCurrentMarker(canvas, size, moonPosition, const Color(0xFF38BDF8), "Moon", false);
+      _drawOffscreenPointer(canvas, size, moonPosition, const Color(0xFF38BDF8), "Moon", false);
     }
 
     _drawReticle(canvas, size);
@@ -385,15 +446,21 @@ class AROverlayPainter extends CustomPainter {
 
   void _drawHorizonAndPitch(Canvas canvas, Size size) {
     final horizonPaint = Paint()
-      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.65)
-      ..strokeWidth = 2.0
+      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.5)
+      ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
 
-    final ptL = _project((heading - fovH / 2 + 360) % 360, 0, size);
-    final ptR = _project((heading + fovH / 2 + 360) % 360, 0, size);
-
-    if (ptL != null && ptR != null) {
-      canvas.drawLine(ptL, ptR, horizonPaint);
+    Offset? prev;
+    for (int a = 0; a <= 360; a += 5) {
+      final p = _project(a.toDouble(), 0.0, size);
+      if (p != null) {
+        if (prev != null && (p - prev).distance < size.width * 0.75) {
+          canvas.drawLine(prev, p, horizonPaint);
+        }
+        prev = p;
+      } else {
+        prev = null;
+      }
     }
   }
 
@@ -410,8 +477,17 @@ class AROverlayPainter extends CustomPainter {
     ];
 
     for (final cd in cardinals) {
-      final p = _project(cd['a'] as double, pitch, size);
-      if (p != null) {
+      final p = _project(cd['a'] as double, 0.0, size);
+      if (p != null &&
+          p.dx >= 15 && p.dx <= size.width - 15 &&
+          p.dy >= 15 && p.dy <= size.height - 15) {
+        // Horizon tick
+        canvas.drawLine(
+          Offset(p.dx, p.dy - 6),
+          Offset(p.dx, p.dy + 6),
+          Paint()..color = cd['c'] as Color..strokeWidth = 2.0,
+        );
+
         final tp = TextPainter(
           text: TextSpan(
             text: cd['l'] as String,
@@ -423,219 +499,303 @@ class AROverlayPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        tp.paint(canvas, Offset(p.dx - tp.width / 2, 28));
+        tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - 22));
       }
     }
   }
 
-  void _drawTrajectory(Canvas canvas, Size size, List<TrajectoryPointData> pts, Color color, bool isSun) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = isSun ? 3.0 : 2.0
-      ..style = PaintingStyle.stroke;
-
-    final path = Path();
-    bool started = false;
-
-    for (final pt in pts) {
-      final p = _project(pt.azimuth, pt.altitude, size);
-      if (p != null) {
-        if (!started) {
-          path.moveTo(p.dx, p.dy);
-          started = true;
-        } else {
-          path.lineTo(p.dx, p.dy);
-        }
-      } else {
-        started = false;
-      }
-    }
-
-    canvas.drawPath(path, paint);
-
-    // Hourly labels
-    for (final pt in pts) {
-      if (pt.minute == 0 && pt.hour % 2 == 0) {
-        final p = _project(pt.azimuth, pt.altitude, size);
-        if (p != null) {
-          canvas.drawCircle(p, 3.5, Paint()..color = color);
-
-          final tp = TextPainter(
-            text: TextSpan(
-              text: pt.timeStr,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 9,
-                fontWeight: FontWeight.w600,
-                fontFamily: 'monospace',
-              ),
-            ),
-            textDirection: TextDirection.ltr,
-          )..layout();
-
-          final rect = Rect.fromCenter(
-            center: Offset(p.dx, p.dy - 14),
-            width: tp.width + 6,
-            height: tp.height + 4,
-          );
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(rect, const Radius.circular(4)),
-            Paint()..color = const Color(0xDD0F172A),
-          );
-          tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - 14 - tp.height / 2));
-        }
-      }
-    }
-  }
-
-  void _drawCurrentTimeMarker(
+  void _drawTrajectory(
     Canvas canvas,
     Size size,
     List<TrajectoryPointData> pts,
     Color color,
+    bool isSun,
   ) {
-    if (pts.isEmpty) return;
+    if (pts.length < 2) return;
 
-    // Find the trajectory point closest to the current selected time
-    TrajectoryPointData? closest;
-    int minDiff = 999999;
-    for (final pt in pts) {
-      final diff = ((pt.hour * 60 + pt.minute) - currentMinuteOfDay).abs();
-      if (diff < minDiff) {
-        minDiff = diff;
-        closest = pt;
+    final abovePaint = Paint()
+      ..color = color
+      ..strokeWidth = isSun ? 3.0 : 2.5
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    final belowPaint = Paint()
+      ..color = color.withValues(alpha: 0.25)
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    final glowPaint = Paint()
+      ..color = color.withValues(alpha: 0.3)
+      ..strokeWidth = isSun ? 8.0 : 6.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
+
+    // Draw segment by segment to avoid connecting across disconnected wraps or horizon boundaries
+    for (int i = 0; i < pts.length - 1; ++i) {
+      final pt1 = pts[i];
+      final pt2 = pts[i + 1];
+
+      // Defend against connecting disconnected daily segments
+      final dAz = (pt1.azimuth - pt2.azimuth).abs();
+      final dAlt = (pt1.altitude - pt2.altitude).abs();
+      final effDAz = dAz > 180 ? 360 - dAz : dAz;
+      if (effDAz > 25.0 || dAlt > 25.0) continue;
+
+      final p1 = _project(pt1.azimuth, pt1.altitude, size);
+      final p2 = _project(pt2.azimuth, pt2.altitude, size);
+
+      if (p1 != null && p2 != null) {
+        final bothAbove = pt1.isAboveHorizon && pt2.isAboveHorizon;
+        if (bothAbove) {
+          canvas.drawLine(p1, p2, glowPaint);
+          canvas.drawLine(p1, p2, abovePaint);
+        } else {
+          canvas.drawLine(p1, p2, belowPaint);
+        }
       }
     }
-    if (closest == null) return;
 
-    final p = _project(closest.azimuth, closest.altitude, size);
+    // Hourly labels and dots on visible arc
+    for (final pt in pts) {
+      if (pt.minute == 0 && pt.isAboveHorizon) {
+        final p = _project(pt.azimuth, pt.altitude, size);
+        if (p != null &&
+            p.dx >= -20 && p.dx <= size.width + 20 &&
+            p.dy >= -20 && p.dy <= size.height + 20) {
+          canvas.drawCircle(p, 3.5, Paint()..color = color);
+
+          // Hourly badge on even hours
+          if (pt.hour % 2 == 0) {
+            final tp = TextPainter(
+              text: TextSpan(
+                text: pt.timeStr,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+
+            final rect = Rect.fromCenter(
+              center: Offset(p.dx, p.dy - 14),
+              width: tp.width + 6,
+              height: tp.height + 4,
+            );
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+              Paint()..color = const Color(0xDD0F172A),
+            );
+            tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - 14 - tp.height / 2));
+          }
+        }
+      }
+    }
+  }
+
+  /// Prominent current-time indicator on the trajectory line
+  void _drawCurrentMarker(
+    Canvas canvas,
+    Size size,
+    CelestialPosition pos,
+    Color color,
+    String name,
+    bool isSun,
+  ) {
+    final p = _project(pos.azimuth, pos.altitude, size);
     if (p == null) return;
 
-    // Outer white ring
+    if (p.dx < -60 || p.dx > size.width + 60 || p.dy < -60 || p.dy > size.height + 60) {
+      return;
+    }
+
+    final isAbove = pos.isAboveHorizon;
+
+    if (isSun) {
+      if (isAbove) {
+        final glowPaint = Paint()
+          ..shader = RadialGradient(
+            colors: [
+              color.withValues(alpha: 0.8),
+              const Color(0xFFFB8500).withValues(alpha: 0.25),
+              const Color(0x00000000),
+            ],
+          ).createShader(Rect.fromCircle(center: p, radius: 45));
+        canvas.drawCircle(p, 45, glowPaint);
+
+        canvas.drawCircle(p, 16, Paint()..color = color);
+        canvas.drawCircle(p, 16, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 2);
+      } else {
+        canvas.drawCircle(
+          p,
+          12,
+          Paint()
+            ..color = color.withValues(alpha: 0.35)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      }
+    } else {
+      if (isAbove) {
+        final glowPaint = Paint()
+          ..shader = RadialGradient(
+            colors: [
+              color.withValues(alpha: 0.6),
+              const Color(0x00000000),
+            ],
+          ).createShader(Rect.fromCircle(center: p, radius: 36));
+        canvas.drawCircle(p, 36, glowPaint);
+
+        canvas.drawCircle(p, 14, Paint()..color = const Color(0xFFE2E8F0));
+        canvas.drawCircle(p, 14, Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 1.5);
+      } else {
+        canvas.drawCircle(
+          p,
+          10,
+          Paint()
+            ..color = color.withValues(alpha: 0.35)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      }
+    }
+
+    // Outer "NOW" targeting ring
     canvas.drawCircle(
       p,
-      10,
+      22,
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.9)
+        ..color = Colors.white.withValues(alpha: isAbove ? 0.85 : 0.35)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5,
-    );
-    // Filled inner dot in trajectory colour
-    canvas.drawCircle(
-      p,
-      6,
-      Paint()..color = color,
+        ..strokeWidth = 2.0,
     );
 
-    // "NOW" label
+    // Label Badge
     final h = currentMinuteOfDay ~/ 60;
-    final min = currentMinuteOfDay % 60;
-    final label = '${h.toString().padLeft(2, '0')}:${min.toString().padLeft(2, '0')}';
+    final m = currentMinuteOfDay % 60;
+    final timeStr = '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+    final altStr = '${pos.altitude.round()}°';
+    final horizonStatus = isAbove ? "" : " (Below Horizon)";
+    final icon = isSun ? "☀️" : "🌙";
+    final label = isSun
+        ? "$icon Sun $timeStr • Alt $altStr$horizonStatus"
+        : "$icon ${moonPhase.name} ${moonPhase.illuminationPercent}% • Alt $altStr$horizonStatus";
+
     final tp = TextPainter(
       text: TextSpan(
         text: label,
         style: TextStyle(
-          color: color,
+          color: Colors.white,
           fontSize: 10,
           fontWeight: FontWeight.bold,
-          fontFamily: 'monospace',
+          shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
 
-    final rect = Rect.fromCenter(
-      center: Offset(p.dx, p.dy - 20),
-      width: tp.width + 8,
-      height: tp.height + 4,
+    final badgeRect = Rect.fromCenter(
+      center: Offset(p.dx, p.dy + (isAbove ? 34 : 24)),
+      width: tp.width + 14,
+      height: 20,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(4)),
-      Paint()..color = const Color(0xDD0F172A),
+      RRect.fromRectAndRadius(badgeRect, const Radius.circular(6)),
+      Paint()..color = const Color(0xEE0B1120),
     );
-    tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - 20 - tp.height / 2));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(badgeRect, const Radius.circular(6)),
+      Paint()
+        ..color = color.withValues(alpha: isAbove ? 0.7 : 0.3)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+    tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy + (isAbove ? 34 : 24) - tp.height / 2));
   }
 
-  void _drawSun(Canvas canvas, Size size) {
-    final p = _project(sunPosition.azimuth, sunPosition.altitude, size);
-    if (p == null) return;
+  /// Directional pointer on screen border when celestial object is off-screen
+  void _drawOffscreenPointer(
+    Canvas canvas,
+    Size size,
+    CelestialPosition pos,
+    Color color,
+    String name,
+    bool isSun,
+  ) {
+    final azR = pos.azimuth * math.pi / 180.0;
+    final altR = pos.altitude * math.pi / 180.0;
+    final xw = math.cos(altR) * math.sin(azR);
+    final yw = math.cos(altR) * math.cos(azR);
+    final zw = math.sin(altR);
 
-    // Corona glow
-    final glowPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          const Color(0xFFFFB703).withValues(alpha: 0.8),
-          const Color(0xFFFB8500).withValues(alpha: 0.2),
-          const Color(0x00000000),
-        ],
-      ).createShader(Rect.fromCircle(center: p, radius: 45));
-    canvas.drawCircle(p, 45, glowPaint);
+    final xc = xw * _rx + yw * _ry + zw * _rz;
+    final yc = xw * _ux + yw * _uy + zw * _uz;
+    final zc = xw * _fx + yw * _fy + zw * _fz;
 
-    // Sun disc
-    final discPaint = Paint()..color = const Color(0xFFFFB703);
-    canvas.drawCircle(p, 18, discPaint);
-    canvas.drawCircle(p, 18, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 2);
+    final fovHRad = fovH * math.pi / 180.0;
+    final f = (size.width / 2.0) / math.tan(fovHRad / 2.0);
 
-    // Sun label badge
-    final label = "☀️ Sun $currentTimeStr | Alt ${sunPosition.altitude.round()}°";
+    // If fully visible in camera viewport, don't show offscreen pointer
+    if (zc > 0.05) {
+      final px = (size.width / 2.0) + (xc / zc) * f;
+      final py = (size.height / 2.0) - (yc / zc) * f;
+      if (px >= 30 && px <= size.width - 30 && py >= 30 && py <= size.height - 30) {
+        return;
+      }
+    }
+
+    // Direction on screen
+    final dx = zc > 0 ? xc : -xc;
+    final dy = zc > 0 ? -yc : yc;
+    final angle = math.atan2(dy, dx);
+
+    final cx = size.width / 2.0;
+    final cy = size.height / 2.0;
+    final maxRx = cx - 45.0;
+    final maxRy = cy - 65.0;
+
+    final cosA = math.cos(angle);
+    final sinA = math.sin(angle);
+    double scale = 1.0;
+    if (cosA.abs() * maxRy > sinA.abs() * maxRx) {
+      scale = (maxRx / cosA.abs());
+    } else {
+      scale = (maxRy / sinA.abs());
+    }
+
+    final posX = cx + cosA * scale;
+    final posY = cy + sinA * scale;
+
+    final icon = isSun ? "☀️" : "🌙";
     final tp = TextPainter(
       text: TextSpan(
-        text: label,
-        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+        text: "$icon $name",
+        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
 
-    final badgeRect = Rect.fromCenter(
-      center: Offset(p.dx, p.dy + 32),
-      width: tp.width + 12,
-      height: 18,
+    final chipRect = Rect.fromCenter(
+      center: Offset(posX, posY),
+      width: tp.width + 20,
+      height: 24,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(badgeRect, const Radius.circular(6)),
+      RRect.fromRectAndRadius(chipRect, const Radius.circular(12)),
       Paint()..color = const Color(0xEE0F172A),
-    );
-    tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy + 32 - tp.height / 2));
-  }
-
-  void _drawMoon(Canvas canvas, Size size) {
-    final p = _project(moonPosition.azimuth, moonPosition.altitude, size);
-    if (p == null) return;
-
-    // Moon aura
-    final glowPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          const Color(0xFF38BDF8).withValues(alpha: 0.6),
-          const Color(0x00000000),
-        ],
-      ).createShader(Rect.fromCircle(center: p, radius: 35));
-    canvas.drawCircle(p, 35, glowPaint);
-
-    // Moon disc
-    final discPaint = Paint()..color = const Color(0xFFE2E8F0);
-    canvas.drawCircle(p, 16, discPaint);
-
-    // Moon label badge
-    final label = "🌙 ${moonPhase.name} ${moonPhase.illuminationPercent}% | Alt ${moonPosition.altitude.round()}°";
-    final tp = TextPainter(
-      text: TextSpan(
-        text: label,
-        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
-    final badgeRect = Rect.fromCenter(
-      center: Offset(p.dx, p.dy + 30),
-      width: tp.width + 12,
-      height: 18,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(badgeRect, const Radius.circular(6)),
-      Paint()..color = const Color(0xEE0F172A),
+      RRect.fromRectAndRadius(chipRect, const Radius.circular(12)),
+      Paint()
+        ..color = color.withValues(alpha: 0.8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
     );
-    tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy + 30 - tp.height / 2));
+    tp.paint(canvas, Offset(posX - tp.width / 2, posY - tp.height / 2));
   }
 
   void _drawReticle(Canvas canvas, Size size) {

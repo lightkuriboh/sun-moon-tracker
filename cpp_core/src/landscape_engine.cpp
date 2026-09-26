@@ -46,29 +46,8 @@ double LandscapeEngine::calculate_julian_date_utc(int year, int month, int day, 
 }
 
 double LandscapeEngine::calculate_julian_date(const DateTime& dt) {
-    // Convert local time to UTC by subtracting utc_offset_hours
-    double total_hours_utc = dt.hour + (dt.minute / 60.0) + (dt.second / 3600.0) - dt.utc_offset_hours;
-    
-    int y = dt.year;
-    int m = dt.month;
-    int d = dt.day;
-    
-    // Adjust day if hours go over 24 or under 0
-    while (total_hours_utc >= 24.0) {
-        total_hours_utc -= 24.0;
-        d += 1;
-    }
-    while (total_hours_utc < 0.0) {
-        total_hours_utc += 24.0;
-        d -= 1;
-    }
-    
-    int h = static_cast<int>(total_hours_utc);
-    double rem_m = (total_hours_utc - h) * 60.0;
-    int min = static_cast<int>(rem_m);
-    double sec = (rem_m - min) * 60.0;
-    
-    return calculate_julian_date_utc(y, m, d, h, min, sec);
+    // Convert local time to UTC by subtracting utc_offset_hours linearly from Julian Date
+    return calculate_julian_date_utc(dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second) - (dt.utc_offset_hours / 24.0);
 }
 
 double LandscapeEngine::unix_timestamp_to_jd(double timestamp_utc) {

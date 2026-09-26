@@ -151,6 +151,8 @@ class DialPainter extends CustomPainter {
           } else {
             path.lineTo(p.dx, p.dy);
           }
+        } else {
+          started = false;
         }
       }
       canvas.drawPath(path, Paint()..color = const Color(0xFFFFB703)..strokeWidth = 3..style = PaintingStyle.stroke);
@@ -169,6 +171,10 @@ class DialPainter extends CustomPainter {
           } else {
             path.lineTo(p.dx, p.dy);
           }
+        } else {
+          // Reset started when moon dips below horizon so setting arc and rising arc
+          // are not connected by an erroneous straight chord across the dial.
+          started = false;
         }
       }
       canvas.drawPath(
@@ -181,17 +187,27 @@ class DialPainter extends CustomPainter {
     }
 
     // Current Sun
-    if (showSun && sunPos.isAboveHorizon) {
-      final p = _toDial(sunPos.azimuth, sunPos.altitude, center, radius);
-      canvas.drawCircle(p, 7, Paint()..color = const Color(0xFFFFB703));
-      canvas.drawCircle(p, 7, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 1.5);
+    if (showSun) {
+      if (sunPos.isAboveHorizon) {
+        final p = _toDial(sunPos.azimuth, sunPos.altitude, center, radius);
+        canvas.drawCircle(p, 7, Paint()..color = const Color(0xFFFFB703));
+        canvas.drawCircle(p, 7, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 1.5);
+      } else {
+        final p = _toDial(sunPos.azimuth, 0.0, center, radius);
+        canvas.drawCircle(p, 4, Paint()..color = const Color(0xFFFFB703).withValues(alpha: 0.4)..style = PaintingStyle.stroke..strokeWidth = 1.5);
+      }
     }
 
     // Current Moon
-    if (showMoon && moonPos.isAboveHorizon) {
-      final p = _toDial(moonPos.azimuth, moonPos.altitude, center, radius);
-      canvas.drawCircle(p, 6, Paint()..color = const Color(0xFF38BDF8));
-      canvas.drawCircle(p, 6, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 1.5);
+    if (showMoon) {
+      if (moonPos.isAboveHorizon) {
+        final p = _toDial(moonPos.azimuth, moonPos.altitude, center, radius);
+        canvas.drawCircle(p, 6, Paint()..color = const Color(0xFF38BDF8));
+        canvas.drawCircle(p, 6, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 1.5);
+      } else {
+        final p = _toDial(moonPos.azimuth, 0.0, center, radius);
+        canvas.drawCircle(p, 4, Paint()..color = const Color(0xFF38BDF8).withValues(alpha: 0.4)..style = PaintingStyle.stroke..strokeWidth = 1.5);
+      }
     }
   }
 
