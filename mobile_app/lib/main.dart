@@ -1,0 +1,533 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:geolocator/geolocator.dart';
+import 'engine/engine_ffi.dart';
+import 'models/ephemeris_models.dart';
+import 'views/ar_camera_view.dart';
+import 'views/ephemeris_cards_view.dart';
+import 'views/celestial_dial_view.dart';
+import 'views/timeline_scrubber.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  LandscapeEngineBridge.initialize();
+  runApp(const LandscapeHelperApp());
+}
+
+class LandscapeHelperApp extends StatelessWidget {
+  const LandscapeHelperApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'LandscapeHelper',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF060913),
+        colorScheme: const ColorScheme.dark(
+          primary: Color(0xFFFFB703),
+          secondary: Color(0xFF38BDF8),
+          surface: Color(0xFF0F172A),
+        ),
+      ),
+      home: const MainHomeScreen(),
+    );
+  }
+}
+
+class MainHomeScreen extends StatefulWidget {
+  const MainHomeScreen({super.key});
+
+  @override
+  State<MainHomeScreen> createState() => _MainHomeScreenState();
+}
+
+class _MainHomeScreenState extends State<MainHomeScreen> {
+  int _currentTabIndex = 0;
+  DateTime _selectedDate = DateTime.now();
+  int _minuteOfDay = DateTime.now().hour * 60 + DateTime.now().minute;
+  bool _isLiveTime = true;
+
+  ObserverLocation _location = const ObserverLocation(
+    name: "Hanoi, Vietnam",
+    latitude: 21.0285,
+    longitude: 105.8542,
+    utcOffsetHours: 7.0,
+  );
+
+  final List<ObserverLocation> _presets = const [
+    ObserverLocation(name: "Hanoi, Vietnam", latitude: 21.0285, longitude: 105.8542, utcOffsetHours: 7.0),
+    ObserverLocation(name: "Tokyo, Japan (Mt. Fuji)", latitude: 35.3606, longitude: 138.7274, utcOffsetHours: 9.0),
+    ObserverLocation(name: "Reykjavik, Iceland", latitude: 64.1466, longitude: -21.9426, utcOffsetHours: 0.0),
+    ObserverLocation(name: "London, UK (Greenwich)", latitude: 51.4826, longitude: 0.0077, utcOffsetHours: 1.0),
+    ObserverLocation(name: "New York, USA", latitude: 40.7128, longitude: -74.0060, utcOffsetHours: -4.0),
+    ObserverLocation(name: "San Francisco, USA", latitude: 37.7749, longitude: -122.4194, utcOffsetHours: -7.0),
+    ObserverLocation(name: "Sydney, Australia", latitude: -33.8688, longitude: 151.2093, utcOffsetHours: 10.0),
+  ];
+
+  late SolarTimesData _solarTimes;
+  late LunarTimesData _lunarTimes;
+  late MoonPhaseData _moonPhase;
+  late List<TrajectoryPointData> _sunTrajectory;
+  late List<TrajectoryPointData> _moonTrajectory;
+  late CelestialPosition _currentSunPos;
+  late CelestialPosition _currentMoonPos;
+  bool _showSun = true;
+  bool _showMoon = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _recalculateEphemeris();
+  }
+
+  void _recalculateEphemeris() {
+    final offset = _location.utcOffsetHours;
+    final lat = _location.latitude;
+    final lon = _location.longitude;
+
+    _solarTimes = LandscapeEngineBridge.calculateSolarTimes(
+      date: _selectedDate,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
+    );
+
+    _lunarTimes = LandscapeEngineBridge.calculateLunarTimes(
+      date: _selectedDate,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
+    );
+
+    _sunTrajectory = LandscapeEngineBridge.calculateSunTrajectory(
+      date: _selectedDate,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
+      stepMinutes: 15,
+    );
+
+    _moonTrajectory = LandscapeEngineBridge.calculateMoonTrajectory(
+      date: _selectedDate,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
+      stepMinutes: 15,
+    );
+
+    _updateCurrentTimePos();
+  }
+
+  void _updateCurrentTimePos() {
+    final h = _minuteOfDay ~/ 60;
+    final min = _minuteOfDay % 60;
+    final offset = _location.utcOffsetHours;
+    final lat = _location.latitude;
+    final lon = _location.longitude;
+
+    _currentSunPos = LandscapeEngineBridge.calculateSunPosition(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
+    );
+
+    _currentMoonPos = LandscapeEngineBridge.calculateMoonPosition(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
+    );
+
+    _moonPhase = LandscapeEngineBridge.calculateMoonPhase(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: offset,
+    );
+  }
+
+  String _getPhotoTip() {
+    final alt = _currentSunPos.altitude;
+    if (alt >= -4.0 && alt <= 6.0) {
+      return "✨ Prime Golden Hour: Warm directional amber light with long cinematic shadows.";
+    } else if (alt >= -6.0 && alt < -4.0) {
+      return "🌌 Magic Blue Hour: Vibrant deep indigo sky balancing artificial city lights.";
+    } else if (alt > 6.0 && alt < 20.0) {
+      return "🌤️ Warm Low Sun: Gentle natural contrast before harsh midday illumination.";
+    } else if (alt >= 20.0) {
+      return "☀️ Overhead Sun: High dynamic range. Use polarizing or ND filters for water & sky.";
+    } else if (_currentMoonPos.isAboveHorizon && _moonPhase.illuminationFraction > 0.65) {
+      return "🌕 Moonlit Landscape: Bright moonlight illuminates foreground mountain terrain.";
+    } else {
+      return "✨ Dark Sky Astrophotography: Deep night skies optimal for Milky Way & star trails.";
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.dark(
+              primary: Color(0xFFFFB703),
+              surface: Color(0xFF0F172A),
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null) {
+      setState(() {
+        _selectedDate = picked;
+        _recalculateEphemeris();
+      });
+    }
+  }
+
+  Future<void> _detectGPS() async {
+    try {
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+        if (perm == LocationPermission.denied) return;
+      }
+
+      final pos = await Geolocator.getCurrentPosition();
+      setState(() {
+        _location = ObserverLocation(
+          name: "📍 GPS (${pos.latitude.toStringAsFixed(2)}°, ${pos.longitude.toStringAsFixed(2)}°)",
+          latitude: pos.latitude,
+          longitude: pos.longitude,
+          utcOffsetHours: DateTime.now().timeZoneOffset.inMinutes / 60.0,
+        );
+        _recalculateEphemeris();
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("GPS error: $e")),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = _minuteOfDay ~/ 60;
+    final m = _minuteOfDay % 60;
+    final timeStr = '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}${_isLiveTime ? " (LIVE)" : ""}';
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0B1120),
+        title: Row(
+          children: [
+            const Text("☀️", style: TextStyle(fontSize: 20)),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text("LandscapeHelper", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                Text(
+                  _location.name,
+                  style: const TextStyle(fontSize: 11, color: Colors.white54),
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.my_location, color: Color(0xFF38BDF8), size: 20),
+            onPressed: _detectGPS,
+            tooltip: "Use GPS",
+          ),
+          IconButton(
+            icon: const Icon(Icons.calendar_month, color: Color(0xFFFFB703), size: 20),
+            onPressed: _pickDate,
+            tooltip: "Choose Date",
+          ),
+          PopupMenuButton<ObserverLocation>(
+            icon: const Icon(Icons.location_city, color: Colors.white70, size: 20),
+            tooltip: "Presets",
+            onSelected: (loc) {
+              setState(() {
+                _location = loc;
+                _recalculateEphemeris();
+              });
+            },
+            itemBuilder: (context) {
+              return _presets.map((loc) {
+                return PopupMenuItem(
+                  value: loc,
+                  child: Text(loc.name, style: const TextStyle(fontSize: 13)),
+                );
+              }).toList();
+            },
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          // Header Date Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            color: const Color(0xFF0F172A),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left, size: 18),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () {
+                        setState(() {
+                          _selectedDate = _selectedDate.subtract(const Duration(days: 1));
+                          _recalculateEphemeris();
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      DateFormat('EEE, MMM d, yyyy').format(_selectedDate),
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right, size: 18),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () {
+                        setState(() {
+                          _selectedDate = _selectedDate.add(const Duration(days: 1));
+                          _recalculateEphemeris();
+                        });
+                      },
+                    ),
+                  ],
+                ),
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _selectedDate = DateTime.now();
+                      _minuteOfDay = DateTime.now().hour * 60 + DateTime.now().minute;
+                      _isLiveTime = true;
+                      _recalculateEphemeris();
+                    });
+                  },
+                  child: const Text("Today", style: TextStyle(color: Color(0xFFFFB703), fontSize: 12)),
+                ),
+              ],
+            ),
+          ),
+
+          // Celestial Trajectory Filter Bar (Avoids overlapping lines)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            color: const Color(0xFF0B1120),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.layers_outlined, size: 14, color: Colors.white54),
+                    SizedBox(width: 6),
+                    Text(
+                      "Filter:",
+                      style: TextStyle(fontSize: 12, color: Colors.white54, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    _buildFilterPill(
+                      label: "☀️🌙 Both",
+                      isSelected: _showSun && _showMoon,
+                      activeColor: Colors.white,
+                      onTap: () {
+                        setState(() {
+                          _showSun = true;
+                          _showMoon = true;
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    _buildFilterPill(
+                      label: "☀️ Sun Only",
+                      isSelected: _showSun && !_showMoon,
+                      activeColor: const Color(0xFFFFB703),
+                      onTap: () {
+                        setState(() {
+                          _showSun = true;
+                          _showMoon = false;
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    _buildFilterPill(
+                      label: "🌙 Moon Only",
+                      isSelected: !_showSun && _showMoon,
+                      activeColor: const Color(0xFF38BDF8),
+                      onTap: () {
+                        setState(() {
+                          _showSun = false;
+                          _showMoon = true;
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          // Main View Tabs
+          Expanded(
+            child: IndexedStack(
+              index: _currentTabIndex,
+              children: [
+                ARCameraView(
+                  sunPosition: _currentSunPos,
+                  moonPosition: _currentMoonPos,
+                  moonPhase: _moonPhase,
+                  sunTrajectory: _sunTrajectory,
+                  moonTrajectory: _moonTrajectory,
+                  currentTimeStr: timeStr,
+                  currentMinuteOfDay: _minuteOfDay,
+                  showSun: _showSun,
+                  showMoon: _showMoon,
+                  onToggleSun: (val) {
+                    setState(() {
+                      _showSun = val;
+                      if (!_showSun && !_showMoon) _showMoon = true;
+                    });
+                  },
+                  onToggleMoon: (val) {
+                    setState(() {
+                      _showMoon = val;
+                      if (!_showSun && !_showMoon) _showSun = true;
+                    });
+                  },
+                ),
+                EphemerisCardsView(
+                  solarTimes: _solarTimes,
+                  lunarTimes: _lunarTimes,
+                  moonPhase: _moonPhase,
+                ),
+                CelestialDialView(
+                  sunPosition: _currentSunPos,
+                  moonPosition: _currentMoonPos,
+                  sunTrajectory: _sunTrajectory,
+                  moonTrajectory: _moonTrajectory,
+                  showSun: _showSun,
+                  showMoon: _showMoon,
+                ),
+              ],
+            ),
+          ),
+
+          // Bottom 24h Timeline Scrubber
+          TimelineScrubber(
+            currentMinute: _minuteOfDay,
+            onMinuteChanged: (val) {
+              setState(() {
+                _minuteOfDay = val;
+                _isLiveTime = false;
+                _updateCurrentTimePos();
+              });
+            },
+            onResetNow: () {
+              setState(() {
+                _minuteOfDay = DateTime.now().hour * 60 + DateTime.now().minute;
+                _isLiveTime = true;
+                _updateCurrentTimePos();
+              });
+            },
+            photographyTip: _getPhotoTip(),
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentTabIndex,
+        backgroundColor: const Color(0xFF0B1120),
+        indicatorColor: const Color(0x33FFB703),
+        onDestinationSelected: (idx) {
+          setState(() {
+            _currentTabIndex = idx;
+          });
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.camera_alt_outlined),
+            selectedIcon: Icon(Icons.camera_alt, color: Color(0xFFFFB703)),
+            label: "AR Sky",
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.wb_twilight_outlined),
+            selectedIcon: Icon(Icons.wb_twilight, color: Color(0xFFFFB703)),
+            label: "Ephemeris",
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.explore_outlined),
+            selectedIcon: Icon(Icons.explore, color: Color(0xFFFFB703)),
+            label: "360° Dial",
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterPill({
+    required String label,
+    required bool isSelected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected ? activeColor.withValues(alpha: 0.22) : const Color(0xFF1E293B),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? activeColor : Colors.white12,
+            width: isSelected ? 1.5 : 1.0,
+          ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: activeColor.withValues(alpha: 0.25),
+                    blurRadius: 6,
+                  )
+                ]
+              : null,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isSelected ? Colors.white : Colors.white60,
+            fontSize: 11,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+      ),
+    );
+  }
+}

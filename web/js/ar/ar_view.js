@@ -1,0 +1,694 @@
+/**
+ * ARView - Augmented Reality Camera & Celestial Sky Projection Engine
+ * Projects Sun and Moon trajectories onto live video stream or 360° virtual dome
+ */
+
+export class ARView {
+    constructor(canvasId, videoId) {
+        this.canvas = document.getElementById(canvasId);
+        this.ctx = this.canvas.getContext('2d');
+        this.video = document.getElementById(videoId);
+
+        // State
+        this.cameraActive = false;
+        this.stream = null;
+        this.facingMode = 'environment'; // Back camera
+
+        // Orientation angles (degrees)
+        this.heading = 180; // Azimuth: 0 = N, 90 = E, 180 = S, 270 = W
+        this.pitch = 10;    // Tilt: 0 = horizon, 90 = zenith (sky), -90 = nadir (ground)
+        this.roll = 0;      // Bank rotation
+
+        // Target angles for smooth interpolation
+        this.targetHeading = 180;
+        this.targetPitch = 10;
+        this.targetRoll = 0;
+        this.smoothingFactor = 0.18;
+
+        // Camera Field of View (horizontal degrees)
+        this.fovH = 65.0; // Typical mobile wide lens
+        this.calibrationOffset = 0.0; // Manual compass offset adjustment
+
+        // Manual drag fallback (when gyro or camera is inactive/desktop)
+        this.isDragging = false;
+        this.lastPointerX = 0;
+        this.lastPointerY = 0;
+        this.gyroAvailable = false;
+
+        // Overlays visibility
+        this.showSunPath = true;
+        this.showMoonPath = true;
+        this.showGrid = true;
+        this.showTimeLabels = true;
+
+        // Ephemeris data to render
+        this.sunPosition = null;
+        this.moonPosition = null;
+        this.moonPhase = null;
+        this.sunTrajectory = [];
+        this.moonTrajectory = [];
+        this.currentTimeStr = "--:--";
+
+        this.initEvents();
+        this.resize();
+        window.addEventListener('resize', () => this.resize());
+    }
+
+    get showSun() { return this.showSunPath; }
+    set showSun(val) { this.showSunPath = val; }
+    get showMoon() { return this.showMoonPath; }
+    set showMoon(val) { this.showMoonPath = val; }
+
+    initEvents() {
+        // Drag to rotate sky (Desktop / fallback)
+        this.canvas.addEventListener('pointerdown', (e) => {
+            this.isDragging = true;
+            this.lastPointerX = e.clientX;
+            this.lastPointerY = e.clientY;
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!this.isDragging) return;
+            const dx = e.clientX - this.lastPointerX;
+            const dy = e.clientY - this.lastPointerY;
+            this.lastPointerX = e.clientX;
+            this.lastPointerY = e.clientY;
+
+            // Sensitivity: dragging full width rotates ~90 degrees
+            const degPerPxX = this.fovH / (this.canvas.width || 1);
+            const degPerPxY = (this.fovH * (this.canvas.height / (this.canvas.width || 1))) / (this.canvas.height || 1);
+
+            this.targetHeading = (this.targetHeading - dx * degPerPxX + 360) % 360;
+            this.targetPitch = Math.max(-85, Math.min(85, this.targetPitch + dy * degPerPxY));
+            this.heading = this.targetHeading;
+            this.pitch = this.targetPitch;
+        });
+
+        window.addEventListener('pointerup', () => {
+            this.isDragging = false;
+        });
+    }
+
+    resize() {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = this.canvas.getBoundingClientRect();
+        this.width = rect.width || window.innerWidth;
+        this.height = rect.height || window.innerHeight;
+        this.canvas.width = this.width * dpr;
+        this.canvas.height = this.height * dpr;
+        this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        this.ctx.scale(dpr, dpr);
+    }
+
+    async startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error("Camera API not supported on this browser.");
+        }
+
+        if (this.stream) {
+            this.stopCamera();
+        }
+
+        try {
+            const constraints = {
+                video: {
+                    facingMode: { ideal: this.facingMode },
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                },
+                audio: false
+            };
+            this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+            this.video.srcObject = this.stream;
+            await this.video.play();
+            this.cameraActive = true;
+            return true;
+        } catch (err) {
+            console.warn("Camera start failed:", err);
+            this.cameraActive = false;
+            throw err;
+        }
+    }
+
+    stopCamera() {
+        if (this.stream) {
+            this.stream.getTracks().forEach(t => t.stop());
+            this.stream = null;
+        }
+        if (this.video) {
+            this.video.srcObject = null;
+        }
+        this.cameraActive = false;
+    }
+
+    async requestDeviceOrientation() {
+        // iOS 13+ permission request
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            try {
+                const response = await DeviceOrientationEvent.requestPermission();
+                if (response === 'granted') {
+                    this.attachOrientationListeners();
+                    return true;
+                }
+                return false;
+            } catch (err) {
+                console.warn("DeviceOrientation permission error:", err);
+                return false;
+            }
+        } else {
+            // Android & Desktop
+            this.attachOrientationListeners();
+            return true;
+        }
+    }
+
+    attachOrientationListeners() {
+        // Absolute orientation on Android
+        if ('ondeviceorientationabsolute' in window) {
+            window.addEventListener('deviceorientationabsolute', (e) => this.handleOrientation(e, true), true);
+        }
+        // Standard fallback
+        window.addEventListener('deviceorientation', (e) => this.handleOrientation(e, false), true);
+    }
+
+    handleOrientation(e, isAbsolute) {
+        if (e.alpha === null) return;
+        this.gyroAvailable = true;
+
+        let compassHeading = 0;
+        // iOS provides webkitCompassHeading directly
+        if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null) {
+            compassHeading = e.webkitCompassHeading;
+        } else if (isAbsolute || e.absolute) {
+            compassHeading = 360 - e.alpha; // Convert to clockwise azimuth from North
+        } else {
+            compassHeading = 360 - e.alpha;
+        }
+
+        // Apply manual calibration offset
+        compassHeading = (compassHeading + this.calibrationOffset + 360) % 360;
+
+        // Device Pitch: Beta is front-to-back tilt (-180 to 180).
+        // When holding phone upright (portrait), beta ~ 90 means looking at horizon.
+        // Tilting phone up to sky makes beta > 90 or beta flips.
+        let devicePitch = 0;
+        const beta = e.beta || 0;
+        const gamma = e.gamma || 0;
+
+        if (window.orientation === 90 || window.orientation === -90) {
+            // Landscape
+            devicePitch = gamma;
+        } else {
+            // Portrait: looking straight ahead is beta = 90.
+            // Tilt up toward zenith: beta > 90, or pitch = beta - 90
+            devicePitch = beta - 90;
+        }
+
+        this.targetHeading = compassHeading;
+        this.targetPitch = Math.max(-85, Math.min(85, devicePitch));
+        this.targetRoll = gamma;
+    }
+
+    updateOrientationSmoothly() {
+        if (!this.gyroAvailable) return;
+
+        // Angle unwrapping for heading to avoid spinning 359 -> 0
+        let dHeading = this.targetHeading - this.heading;
+        while (dHeading > 180) dHeading -= 360;
+        while (dHeading < -180) dHeading += 360;
+
+        this.heading = (this.heading + dHeading * this.smoothingFactor + 360) % 360;
+        this.pitch += (this.targetPitch - this.pitch) * this.smoothingFactor;
+        this.roll += (this.targetRoll - this.roll) * this.smoothingFactor;
+    }
+
+    /**
+     * Project spherical coordinates (Azimuth, Altitude) to Screen (X, Y)
+     */
+    projectToScreen(azimuth, altitude) {
+        // Delta azimuth relative to camera heading
+        let dAz = azimuth - this.heading;
+        while (dAz > 180) dAz -= 360;
+        while (dAz < -180) dAz += 360;
+
+        // Delta altitude relative to camera pitch
+        const dAlt = altitude - this.pitch;
+
+        // Check if point is behind the camera (> 90 degrees away in azimuth or altitude)
+        if (Math.abs(dAz) > 95 || Math.abs(dAlt) > 85) {
+            return { visible: false, x: 0, y: 0 };
+        }
+
+        const fovH_rad = (this.fovH * Math.PI) / 180.0;
+        const fovV_rad = fovH_rad * (this.height / this.width);
+
+        const dAz_rad = (dAz * Math.PI) / 180.0;
+        const dAlt_rad = (dAlt * Math.PI) / 180.0;
+
+        // Pinhole projection
+        const xNorm = Math.tan(dAz_rad) / Math.tan(fovH_rad / 2.0);
+        const yNorm = Math.tan(dAlt_rad) / Math.tan(fovV_rad / 2.0);
+
+        // Convert to canvas pixels (screen center = (width/2, height/2))
+        let screenX = (this.width / 2) + xNorm * (this.width / 2);
+        let screenY = (this.height / 2) - yNorm * (this.height / 2);
+
+        // Apply roll rotation if phone is tilted horizontally
+        if (Math.abs(this.roll) > 1.0) {
+            const rollRad = (this.roll * Math.PI) / 180.0;
+            const cx = this.width / 2;
+            const cy = this.height / 2;
+            const dx = screenX - cx;
+            const dy = screenY - cy;
+            screenX = cx + dx * Math.cos(-rollRad) - dy * Math.sin(-rollRad);
+            screenY = cy + dx * Math.sin(-rollRad) + dy * Math.cos(-rollRad);
+        }
+
+        // Visible if roughly within bounds (+ margin for labels)
+        const margin = 120;
+        const visible = (screenX >= -margin && screenX <= this.width + margin &&
+                         screenY >= -margin && screenY <= this.height + margin);
+
+        return { visible, x: screenX, y: screenY, dAz, dAlt };
+    }
+
+    render() {
+        this.updateOrientationSmoothly();
+        const ctx = this.ctx;
+        ctx.clearRect(0, 0, this.width, this.height);
+
+        // If camera is OFF, render simulated landscape sky dome background
+        if (!this.cameraActive) {
+            this.drawSimulatedSky();
+        }
+
+        // 1. Grid, Horizon, and Cardinal tape
+        if (this.showGrid) {
+            this.drawHorizonAndPitchLadder();
+            this.drawCompassTape();
+        }
+
+        // 2. Trajectories
+        if (this.showSunPath && this.sunTrajectory.length > 0) {
+            this.drawTrajectory(this.sunTrajectory, '#ffb703', '#fb8500', 'sun');
+        }
+
+        if (this.showMoonPath && this.moonTrajectory.length > 0) {
+            this.drawTrajectory(this.moonTrajectory, '#38bdf8', '#818cf8', 'moon');
+        }
+
+        // 3. Current Sun and Moon discs (only when active)
+        if (this.showSunPath && this.sunPosition) {
+            this.drawSun(this.sunPosition);
+        }
+
+        if (this.showMoonPath && this.moonPosition && this.moonPhase) {
+            this.drawMoon(this.moonPosition, this.moonPhase);
+        }
+
+        // 4. Center Crosshair HUD
+        this.drawReticle();
+    }
+
+    drawSimulatedSky() {
+        const ctx = this.ctx;
+        // Pitch-dependent sky gradient
+        const horizonProj = this.projectToScreen(this.heading, 0);
+        const horizonY = horizonProj.y;
+
+        const grad = ctx.createLinearGradient(0, 0, 0, this.height);
+        // Deep obsidian indigo night fading to twilight at horizon
+        grad.addColorStop(0, '#040711');
+        grad.addColorStop(0.45, '#0a1428');
+        grad.addColorStop(0.55, '#122344');
+        grad.addColorStop(1, '#050b14');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, this.width, this.height);
+
+        // Ground shading below horizon
+        if (horizonY < this.height) {
+            const groundGrad = ctx.createLinearGradient(0, Math.max(0, horizonY), 0, this.height);
+            groundGrad.addColorStop(0, 'rgba(15, 23, 42, 0.7)');
+            groundGrad.addColorStop(1, 'rgba(5, 8, 16, 0.95)');
+            ctx.fillStyle = groundGrad;
+            ctx.fillRect(0, Math.max(0, horizonY), this.width, this.height - Math.max(0, horizonY));
+        }
+    }
+
+    drawHorizonAndPitchLadder() {
+        const ctx = this.ctx;
+        ctx.save();
+
+        // Draw pitch lines at 0° (Horizon), +15°, +30°, +45°, +60°
+        const pitchSteps = [0, 15, 30, 45, 60, -15, -30];
+
+        for (const p of pitchSteps) {
+            const isZero = (p === 0);
+            ctx.beginPath();
+            ctx.strokeStyle = isZero ? 'rgba(56, 189, 248, 0.65)' : 'rgba(255, 255, 255, 0.12)';
+            ctx.lineWidth = isZero ? 2 : 1;
+            if (!isZero) ctx.setLineDash([4, 6]);
+            else ctx.setLineDash([]);
+
+            // Draw line across current FOV
+            const leftAz = (this.heading - this.fovH / 2 + 360) % 360;
+            const rightAz = (this.heading + this.fovH / 2 + 360) % 360;
+            const ptL = this.projectToScreen(leftAz, p);
+            const ptR = this.projectToScreen(rightAz, p);
+
+            ctx.moveTo(ptL.x, ptL.y);
+            ctx.lineTo(ptR.x, ptR.y);
+            ctx.stroke();
+
+            // Label
+            if (isZero) {
+                ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+                ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+                ctx.fillText('HORIZON 0°', 16, ptL.y - 6);
+            } else if (Math.abs(p) <= 45) {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+                ctx.font = '500 10px monospace';
+                ctx.fillText(`${p > 0 ? '+' : ''}${p}°`, 20, ptL.y - 4);
+            }
+        }
+        ctx.restore();
+    }
+
+    drawCompassTape() {
+        const ctx = this.ctx;
+        ctx.save();
+
+        const tapeY = 32;
+        const directions = [
+            { label: 'N', az: 0, major: true, color: '#f43f5e' },
+            { label: 'NE', az: 45, major: false },
+            { label: 'E', az: 90, major: true, color: '#38bdf8' },
+            { label: 'SE', az: 135, major: false },
+            { label: 'S', az: 180, major: true, color: '#ffb703' },
+            { label: 'SW', az: 225, major: false },
+            { label: 'W', az: 270, major: true, color: '#38bdf8' },
+            { label: 'NW', az: 315, major: false },
+        ];
+
+        // Draw ticks every 10 degrees
+        for (let az = 0; az < 360; az += 10) {
+            const proj = this.projectToScreen(az, this.pitch);
+            if (!proj.visible) continue;
+
+            const isMajor = (az % 30 === 0);
+            ctx.beginPath();
+            ctx.strokeStyle = isMajor ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 255, 255, 0.2)';
+            ctx.lineWidth = isMajor ? 1.5 : 1;
+            ctx.moveTo(proj.x, tapeY);
+            ctx.lineTo(proj.x, tapeY + (isMajor ? 12 : 6));
+            ctx.stroke();
+
+            if (isMajor && az % 90 !== 0) {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+                ctx.font = '9px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${az}°`, proj.x, tapeY + 22);
+            }
+        }
+
+        // Draw Cardinal labels
+        for (const dir of directions) {
+            const proj = this.projectToScreen(dir.az, this.pitch);
+            if (!proj.visible) continue;
+
+            ctx.fillStyle = dir.color || '#ffffff';
+            ctx.font = dir.major ? 'bold 13px system-ui' : '11px system-ui';
+            ctx.textAlign = 'center';
+            ctx.fillText(dir.label, proj.x, tapeY - 6);
+        }
+
+        // Heading digital readout
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '600 13px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${Math.round(this.heading)}°`, this.width / 2, tapeY + 28);
+
+        ctx.restore();
+    }
+
+    drawTrajectory(points, colorMain, colorGlow, type) {
+        if (!points || points.length === 0) return;
+        const ctx = this.ctx;
+        ctx.save();
+
+        // 1. Draw glowing curve segments
+        ctx.beginPath();
+        let first = true;
+        let lastX = 0, lastY = 0;
+
+        for (let i = 0; i < points.length; ++i) {
+            const pt = points[i];
+            const proj = this.projectToScreen(pt.azimuth, pt.altitude);
+
+            if (proj.visible) {
+                if (first) {
+                    ctx.moveTo(proj.x, proj.y);
+                    first = false;
+                } else {
+                    // Check if segment does not wrap crazily around screen edge
+                    if (Math.hypot(proj.x - lastX, proj.y - lastY) < this.width * 0.7) {
+                        ctx.lineTo(proj.x, proj.y);
+                    } else {
+                        ctx.moveTo(proj.x, proj.y);
+                    }
+                }
+                lastX = proj.x;
+                lastY = proj.y;
+            } else {
+                first = true;
+            }
+        }
+
+        ctx.strokeStyle = colorMain;
+        ctx.lineWidth = (type === 'sun') ? 3 : 2.5;
+        if (type === 'moon') ctx.setLineDash([6, 5]);
+        ctx.shadowColor = colorGlow;
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // 2. Draw Hourly Time Markers
+        if (this.showTimeLabels) {
+            ctx.setLineDash([]);
+            for (let i = 0; i < points.length; ++i) {
+                const pt = points[i];
+                // Show markers every hour or at 2-hour intervals
+                if (pt.minute === 0 && pt.hour % 2 === 0) {
+                    const proj = this.projectToScreen(pt.azimuth, pt.altitude);
+                    if (!proj.visible) continue;
+
+                    // Tick dot
+                    ctx.beginPath();
+                    ctx.arc(proj.x, proj.y, 4, 0, 2 * Math.PI);
+                    ctx.fillStyle = pt.isAboveHorizon ? colorMain : 'rgba(255, 255, 255, 0.4)';
+                    ctx.fill();
+
+                    // Pill label
+                    const label = pt.timeStr;
+                    ctx.font = '600 10px monospace';
+                    const textWidth = ctx.measureText(label).width;
+
+                    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+                    ctx.strokeStyle = colorMain;
+                    ctx.lineWidth = 1;
+                    const pillX = proj.x - textWidth / 2 - 4;
+                    const pillY = proj.y - 20;
+
+                    this.roundRect(ctx, pillX, pillY, textWidth + 8, 15, 4);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(label, proj.x, pillY + 11);
+                }
+            }
+        }
+
+        ctx.restore();
+    }
+
+    drawSun(sun) {
+        const proj = this.projectToScreen(sun.azimuth, sun.altitude);
+        if (!proj.visible) return;
+
+        const ctx = this.ctx;
+        ctx.save();
+
+        const x = proj.x;
+        const y = proj.y;
+        const radius = 22;
+
+        // Glowing corona
+        const glow = ctx.createRadialGradient(x, y, radius * 0.2, x, y, radius * 3.5);
+        glow.addColorStop(0, 'rgba(255, 241, 118, 0.9)');
+        glow.addColorStop(0.3, 'rgba(255, 183, 3, 0.55)');
+        glow.addColorStop(0.7, 'rgba(251, 133, 0, 0.2)');
+        glow.addColorStop(1, 'rgba(251, 133, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 3.5, 0, 2 * Math.PI);
+        ctx.fill();
+
+        // Rays
+        ctx.strokeStyle = 'rgba(255, 214, 10, 0.6)';
+        ctx.lineWidth = 2;
+        const rayLen = 10;
+        for (let i = 0; i < 8; ++i) {
+            const angle = (i * Math.PI) / 4;
+            ctx.beginPath();
+            ctx.moveTo(x + Math.cos(angle) * (radius + 4), y + Math.sin(angle) * (radius + 4));
+            ctx.lineTo(x + Math.cos(angle) * (radius + 4 + rayLen), y + Math.sin(angle) * (radius + 4 + rayLen));
+            ctx.stroke();
+        }
+
+        // Sun Core Disc
+        const sunDisc = ctx.createRadialGradient(x - 5, y - 5, 2, x, y, radius);
+        sunDisc.addColorStop(0, '#ffffff');
+        sunDisc.addColorStop(0.4, '#fff3b0');
+        sunDisc.addColorStop(0.85, '#ffb703');
+        sunDisc.addColorStop(1, '#fb8500');
+        ctx.fillStyle = sunDisc;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 2 * Math.PI);
+        ctx.fill();
+
+        // Sun readout tag
+        const tag = `☀️ Sun ${this.currentTimeStr} | Alt ${Math.round(sun.altitude)}°`;
+        ctx.font = '600 11px system-ui';
+        const tw = ctx.measureText(tag).width;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.strokeStyle = '#ffb703';
+        ctx.lineWidth = 1;
+        this.roundRect(ctx, x - tw / 2 - 8, y + radius + 14, tw + 16, 20, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(tag, x, y + radius + 28);
+
+        ctx.restore();
+    }
+
+    drawMoon(moon, phase) {
+        const proj = this.projectToScreen(moon.azimuth, moon.altitude);
+        if (!proj.visible) return;
+
+        const ctx = this.ctx;
+        ctx.save();
+
+        const x = proj.x;
+        const y = proj.y;
+        const radius = 20;
+
+        // Ethereal lunar aura
+        const glow = ctx.createRadialGradient(x, y, radius * 0.4, x, y, radius * 2.8);
+        glow.addColorStop(0, 'rgba(129, 212, 250, 0.6)');
+        glow.addColorStop(0.4, 'rgba(56, 189, 248, 0.25)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 2.8, 0, 2 * Math.PI);
+        ctx.fill();
+
+        // Draw Moon disc with accurate phase illumination
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 2 * Math.PI);
+        ctx.clip();
+
+        // Dark side background
+        ctx.fillStyle = '#1e293b';
+        ctx.fill();
+
+        // Illuminated crescent/gibbous
+        ctx.fillStyle = '#e2e8f0';
+        const illum = phase.illuminationFraction;
+        const isWaxing = phase.phaseFraction < 0.5;
+
+        ctx.beginPath();
+        if (isWaxing) {
+            // Bright on the right
+            ctx.arc(x, y, radius, -Math.PI / 2, Math.PI / 2, false);
+            const w = radius * (2 * illum - 1);
+            ctx.ellipse(x, y, Math.abs(w), radius, 0, Math.PI / 2, -Math.PI / 2, w < 0);
+        } else {
+            // Bright on the left
+            ctx.arc(x, y, radius, Math.PI / 2, -Math.PI / 2, false);
+            const w = radius * (2 * illum - 1);
+            ctx.ellipse(x, y, Math.abs(w), radius, 0, -Math.PI / 2, Math.PI / 2, w < 0);
+        }
+        ctx.fill();
+        ctx.restore();
+
+        // Moon rim stroke
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 2 * Math.PI);
+        ctx.stroke();
+
+        // Moon readout tag
+        const tag = `${phase.icon} ${phase.name} ${phase.illuminationPercent}% | Alt ${Math.round(moon.altitude)}°`;
+        ctx.font = '600 11px system-ui';
+        const tw = ctx.measureText(tag).width;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1;
+        this.roundRect(ctx, x - tw / 2 - 8, y + radius + 12, tw + 16, 20, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.fillText(tag, x, y + radius + 26);
+
+        ctx.restore();
+    }
+
+    drawReticle() {
+        const ctx = this.ctx;
+        const cx = this.width / 2;
+        const cy = this.height / 2;
+        ctx.save();
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1.5;
+
+        // Center crosshair ring
+        ctx.beginPath();
+        ctx.arc(cx, cy, 14, 0, 2 * Math.PI);
+        ctx.stroke();
+
+        // Small tick marks
+        const len = 6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 20, cy); ctx.lineTo(cx - 20 - len, cy);
+        ctx.moveTo(cx + 20, cy); ctx.lineTo(cx + 20 + len, cy);
+        ctx.moveTo(cx, cy - 20); ctx.lineTo(cx, cy - 20 - len);
+        ctx.moveTo(cx, cy + 20); ctx.lineTo(cx, cy + 20 + len);
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    roundRect(ctx, x, y, width, height, radius) {
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + width - radius, y);
+        ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+        ctx.lineTo(x + width, y + height - radius);
+        ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+        ctx.lineTo(x + radius, y + height);
+        ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+    }
+}
