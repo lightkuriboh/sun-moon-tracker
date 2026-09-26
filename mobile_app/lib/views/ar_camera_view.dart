@@ -43,11 +43,21 @@ class _ARCameraViewState extends State<ARCameraView> {
   CameraController? _cameraController;
   bool _isCameraReady = false;
 
-  // Orientation
+  // Orientation — smoothed display values
   double _heading = 180.0; // 0 = N, 90 = E, 180 = S, 270 = W
   double _pitch = 10.0;    // 0 = horizon, 90 = zenith, -90 = nadir
   double _roll = 0.0;
   bool _isDragging = false;
+
+  // Low-pass filter: keep track of whether the first sensor reading has been
+  // applied so we snap to the true value immediately instead of lerping from
+  // the arbitrary default.
+  bool _headingInitialized = false;
+  bool _pitchRollInitialized = false;
+
+  // Smoothing coefficient: 0 = frozen, 1 = no smoothing.
+  // 0.15 gives a comfortable lag without visible lag on fast pans.
+  static const double _kAlpha = 0.15;
 
   @override
   void initState() {
@@ -86,23 +96,41 @@ class _ARCameraViewState extends State<ARCameraView> {
   }
 
   void _initSensors() {
-    // Compass
+    // ── Compass ──────────────────────────────────────────────────────────────
+    // Apply a low-pass filter with angle-unwrapping so we never interpolate
+    // the wrong way around the 0°/360° seam (e.g. 359° → 1° should move +2°,
+    // not spin −358°).
     FlutterCompass.events?.listen((CompassEvent event) {
       if (!_isDragging && event.heading != null && mounted) {
+        final raw = (event.heading! + 360) % 360;
         setState(() {
-          _heading = (event.heading! + 360) % 360;
+          if (!_headingInitialized) {
+            // Snap immediately on the very first reading so the overlay
+            // doesn't slide in from the default 180° south.
+            _heading = raw;
+            _headingInitialized = true;
+          } else {
+            // Unwrap the delta so we always take the short arc.
+            double delta = raw - _heading;
+            if (delta > 180) delta -= 360;
+            if (delta < -180) delta += 360;
+            _heading = (_heading + delta * _kAlpha + 360) % 360;
+          }
         });
       }
     });
 
-    // Accelerometer for pitch/roll
+    // ── Accelerometer for pitch / roll ───────────────────────────────────────
+    // The raw accelerometer stream includes both gravity AND linear hand
+    // motion.  A low-pass filter (alpha ≈ 0.15) attenuates the motion
+    // transients while tracking slow tilts accurately.
     accelerometerEventStream().listen((AccelerometerEvent event) {
       if (!_isDragging && mounted) {
         // Normalised gravity vector magnitude (avoids division by zero)
         final mag = math.sqrt(
           event.x * event.x + event.y * event.y + event.z * event.z,
         );
-        if (mag < 0.5) return; // ignore near-zero gravity (free-fall / shaking)
+        if (mag < 0.5) return; // ignore near-zero (free-fall / violent shaking)
 
         // Pitch (elevation above horizon):
         //   In portrait mode with screen facing the user the camera points away
@@ -110,16 +138,25 @@ class _ARCameraViewState extends State<ARCameraView> {
         //   upright (horizon view).  Tilting the top of the phone toward zenith
         //   shifts gravity onto the -Z axis (toward the back of the phone).
         //   Using the Z-component projection gives a stable 0° at the horizon.
-        final pitchRad = math.asin((-event.z / mag).clamp(-1.0, 1.0));
+        final rawPitch =
+            (math.asin((-event.z / mag).clamp(-1.0, 1.0)) * 180.0 / math.pi)
+                .clamp(-85.0, 85.0);
 
         // Roll (rotation around the camera optical axis):
         //   atan2(x, y) gives 0° when the phone is upright in portrait,
         //   positive values when tilted clockwise (right edge down).
-        final rollDeg = math.atan2(event.x, event.y) * 180.0 / math.pi;
+        final rawRoll =
+            (math.atan2(event.x, event.y) * 180.0 / math.pi).clamp(-90.0, 90.0);
 
         setState(() {
-          _pitch = (pitchRad * 180.0 / math.pi).clamp(-85.0, 85.0);
-          _roll = rollDeg.clamp(-90.0, 90.0);
+          if (!_pitchRollInitialized) {
+            _pitch = rawPitch;
+            _roll = rawRoll;
+            _pitchRollInitialized = true;
+          } else {
+            _pitch += (rawPitch - _pitch) * _kAlpha;
+            _roll += (rawRoll - _roll) * _kAlpha;
+          }
         });
       }
     });

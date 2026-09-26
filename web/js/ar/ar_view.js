@@ -24,6 +24,7 @@ export class ARView {
         this.targetPitch = 10;
         this.targetRoll = 0;
         this.smoothingFactor = 0.18;
+        this._compassInitialized = false; // snap on first valid compass reading
 
         // Camera Field of View (horizontal degrees)
         this.fovH = 65.0; // Typical mobile wide lens
@@ -175,18 +176,41 @@ export class ARView {
         if (e.alpha === null) return;
         this.gyroAvailable = true;
 
-        let compassHeading = 0;
-        // iOS provides webkitCompassHeading directly
+        let compassHeading = null; // null = cannot determine heading from this event
+
+        // iOS provides webkitCompassHeading directly (always North-referenced)
         if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null) {
             compassHeading = e.webkitCompassHeading;
         } else if (isAbsolute || e.absolute) {
-            compassHeading = 360 - e.alpha; // Convert to clockwise azimuth from North
+            // deviceorientationabsolute: alpha is measured clockwise from North
+            compassHeading = 360 - e.alpha; // convert to clockwise azimuth
         } else {
-            compassHeading = 360 - e.alpha;
+            // Standard (non-absolute) deviceorientation: alpha is relative to an
+            // ARBITRARY reference set when the sensor first activates.  It is NOT
+            // North-referenced, so "360 - alpha" produces a meaningless compass
+            // heading that jumps around as the device is moved.
+            // We skip updating heading here; the overlay keeps whatever heading
+            // was last set by a valid absolute source or by manual drag.
+            console.warn(
+                'ARView: deviceorientation is not absolute — heading cannot be '
+                + 'determined. Try deviceorientationabsolute or iOS webkitCompassHeading.'
+            );
         }
 
-        // Apply manual calibration offset
-        compassHeading = (compassHeading + this.calibrationOffset + 360) % 360;
+        if (compassHeading !== null) {
+            // Apply manual calibration offset
+            compassHeading = (compassHeading + this.calibrationOffset + 360) % 360;
+
+            if (!this._compassInitialized) {
+                // Snap immediately on the very first valid reading so the overlay
+                // doesn't lerp in from the 180° default over several frames.
+                this.heading = compassHeading;
+                this.targetHeading = compassHeading;
+                this._compassInitialized = true;
+            } else {
+                this.targetHeading = compassHeading;
+            }
+        }
 
         // Device Pitch: Beta is front-to-back tilt (-180 to 180).
         // When holding phone upright (portrait), beta ~ 90 means looking at horizon.
@@ -204,7 +228,6 @@ export class ARView {
             devicePitch = beta - 90;
         }
 
-        this.targetHeading = compassHeading;
         this.targetPitch = Math.max(-85, Math.min(85, devicePitch));
         this.targetRoll = gamma;
     }
