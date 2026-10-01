@@ -5,6 +5,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import '../models/ephemeris_models.dart';
+import 'compass_3d_view.dart';
 
 class ARCameraView extends StatefulWidget {
   final CelestialPosition sunPosition;
@@ -59,6 +60,8 @@ class _ARCameraViewState extends State<ARCameraView> {
   double _pitch = 10.0;    // 0 = horizon, 90 = zenith, -90 = nadir
   double _roll = 0.0;
   bool _isDragging = false;
+  bool _show3DCompass = true;
+  bool _expand3DCompass = false;
 
   // Track whether initial sensor readings have arrived so we snap immediately
   // instead of lerping from the default values.
@@ -251,9 +254,95 @@ class _ARCameraViewState extends State<ARCameraView> {
                     widget.onToggleMoon?.call(!widget.showMoon);
                   },
                 ),
+                const SizedBox(width: 8),
+                _buildARFilterChip(
+                  label: "🧭 3D Compass",
+                  active: _show3DCompass,
+                  activeColor: const Color(0xFF10B981),
+                  onTap: () {
+                    setState(() {
+                      _show3DCompass = !_show3DCompass;
+                    });
+                  },
+                ),
               ],
             ),
           ),
+
+          // 4. Floating 3D Spherical Compass in AR mode
+          if (_show3DCompass)
+            Positioned(
+              bottom: 24,
+              left: 16,
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _expand3DCompass = !_expand3DCompass;
+                  });
+                },
+                child: Container(
+                  width: _expand3DCompass ? 200 : 100,
+                  height: _expand3DCompass ? 200 : 100,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A).withValues(alpha: 0.88),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFF38BDF8).withValues(alpha: 0.5),
+                      width: 1.5,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.5),
+                        blurRadius: 10,
+                        spreadRadius: 2,
+                      ),
+                    ],
+                  ),
+                  child: ClipOval(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Compass3DSphere(
+                            sunPosition: widget.sunPosition,
+                            moonPosition: widget.moonPosition,
+                            sunTrajectory: widget.sunTrajectory,
+                            moonTrajectory: widget.moonTrajectory,
+                            showSun: widget.showSun,
+                            showMoon: widget.showMoon,
+                            heading: _heading,
+                            pitch: (_pitch + 90.0).clamp(0.0, 90.0),
+                            roll: _roll,
+                            isMini: !_expand3DCompass,
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 4,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: Colors.black54,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                "${_heading.toStringAsFixed(0)}°",
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

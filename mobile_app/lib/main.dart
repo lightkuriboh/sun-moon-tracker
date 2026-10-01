@@ -5,7 +5,7 @@ import 'engine/engine_ffi.dart';
 import 'models/ephemeris_models.dart';
 import 'views/ar_camera_view.dart';
 import 'views/ephemeris_cards_view.dart';
-import 'views/celestial_dial_view.dart';
+import 'views/compass_3d_view.dart';
 import 'views/timeline_scrubber.dart';
 
 void main() {
@@ -429,7 +429,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   lunarTimes: _lunarTimes,
                   moonPhase: _moonPhase,
                 ),
-                CelestialDialView(
+                Compass3DView(
                   sunPosition: _currentSunPos,
                   moonPosition: _currentMoonPos,
                   sunTrajectory: _sunTrajectory,
@@ -485,7 +485,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
           NavigationDestination(
             icon: Icon(Icons.explore_outlined),
             selectedIcon: Icon(Icons.explore, color: Color(0xFFFFB703)),
-            label: "360° Dial",
+            label: "3D Compass",
           ),
         ],
       ),

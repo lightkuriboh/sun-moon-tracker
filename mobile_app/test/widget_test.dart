@@ -10,6 +10,6 @@ void main() {
     expect(find.text('LandscapeHelper'), findsOneWidget);
     expect(find.text('AR Sky'), findsOneWidget);
     expect(find.text('Ephemeris'), findsOneWidget);
-    expect(find.text('360° Dial'), findsOneWidget);
+    expect(find.text('3D Compass'), findsOneWidget);
   });
 }
