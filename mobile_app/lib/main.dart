@@ -74,8 +74,10 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   late List<TrajectoryPointData> _moonTrajectory;
   late CelestialPosition _currentSunPos;
   late CelestialPosition _currentMoonPos;
+  late MilkyWayData _milkyWay;
   bool _showSun = true;
   bool _showMoon = true;
+  bool _showMilkyWay = true;
 
   @override
   void initState() {
@@ -151,6 +153,15 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
       hour: h,
       minute: min,
       utcOffset: offset,
+    );
+
+    _milkyWay = LandscapeEngineBridge.calculateMilkyWay(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
     );
   }
 
@@ -353,44 +364,61 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                     ),
                   ],
                 ),
-                Row(
-                  children: [
-                    _buildFilterPill(
-                      label: "☀️🌙 Both",
-                      isSelected: _showSun && _showMoon,
-                      activeColor: Colors.white,
-                      onTap: () {
-                        setState(() {
-                          _showSun = true;
-                          _showMoon = true;
-                        });
-                      },
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Row(
+                      children: [
+                        _buildFilterPill(
+                          label: "☀️🌙 Both",
+                          isSelected: _showSun && _showMoon,
+                          activeColor: Colors.white,
+                          onTap: () {
+                            setState(() {
+                              _showSun = true;
+                              _showMoon = true;
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        _buildFilterPill(
+                          label: "☀️ Sun",
+                          isSelected: _showSun && !_showMoon,
+                          activeColor: const Color(0xFFFFB703),
+                          onTap: () {
+                            setState(() {
+                              _showSun = true;
+                              _showMoon = false;
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        _buildFilterPill(
+                          label: "🌙 Moon",
+                          isSelected: !_showSun && _showMoon,
+                          activeColor: const Color(0xFF38BDF8),
+                          onTap: () {
+                            setState(() {
+                              _showSun = false;
+                              _showMoon = true;
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        _buildFilterPill(
+                          label: "🌌 Milky Way",
+                          isSelected: _showMilkyWay,
+                          activeColor: const Color(0xFFA855F7),
+                          onTap: () {
+                            setState(() {
+                              _showMilkyWay = !_showMilkyWay;
+                            });
+                          },
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    _buildFilterPill(
-                      label: "☀️ Sun Only",
-                      isSelected: _showSun && !_showMoon,
-                      activeColor: const Color(0xFFFFB703),
-                      onTap: () {
-                        setState(() {
-                          _showSun = true;
-                          _showMoon = false;
-                        });
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    _buildFilterPill(
-                      label: "🌙 Moon Only",
-                      isSelected: !_showSun && _showMoon,
-                      activeColor: const Color(0xFF38BDF8),
-                      onTap: () {
-                        setState(() {
-                          _showSun = false;
-                          _showMoon = true;
-                        });
-                      },
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),
@@ -407,20 +435,27 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   moonPhase: _moonPhase,
                   sunTrajectory: _sunTrajectory,
                   moonTrajectory: _moonTrajectory,
+                  milkyWay: _milkyWay,
                   currentTimeStr: timeStr,
                   currentMinuteOfDay: _minuteOfDay,
                   showSun: _showSun,
                   showMoon: _showMoon,
+                  showMilkyWay: _showMilkyWay,
                   onToggleSun: (val) {
                     setState(() {
                       _showSun = val;
-                      if (!_showSun && !_showMoon) _showMoon = true;
+                      if (!_showSun && !_showMoon && !_showMilkyWay) _showMoon = true;
                     });
                   },
                   onToggleMoon: (val) {
                     setState(() {
                       _showMoon = val;
-                      if (!_showSun && !_showMoon) _showSun = true;
+                      if (!_showSun && !_showMoon && !_showMilkyWay) _showSun = true;
+                    });
+                  },
+                  onToggleMilkyWay: (val) {
+                    setState(() {
+                      _showMilkyWay = val;
                     });
                   },
                 ),
@@ -434,8 +469,10 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   moonPosition: _currentMoonPos,
                   sunTrajectory: _sunTrajectory,
                   moonTrajectory: _moonTrajectory,
+                  milkyWay: _milkyWay,
                   showSun: _showSun,
                   showMoon: _showMoon,
+                  showMilkyWay: _showMilkyWay,
                 ),
               ],
             ),

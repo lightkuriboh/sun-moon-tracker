@@ -178,4 +178,72 @@ void main() {
     await tester.pump();
     expect(find.byType(Compass3DSphere), findsOneWidget);
   });
+
+  testWidgets('Compass3DView and ARCameraView support Milky Way display and toggles', (WidgetTester tester) async {
+    const mwCore = CelestialPosition(
+      azimuth: 245.0,
+      altitude: 42.0,
+      distance: 26000.0,
+      isAboveHorizon: true,
+    );
+    const mw = MilkyWayData(
+      corePosition: mwCore,
+      planePoints: [
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: "0°", azimuth: 245, altitude: 42, isAboveHorizon: true),
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: "90°", azimuth: 335, altitude: 15, isAboveHorizon: true),
+      ],
+      isCoreAboveHorizon: true,
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Compass3DView(
+            sunPosition: sunPos,
+            moonPosition: moonPos,
+            sunTrajectory: sunTraj,
+            moonTrajectory: moonTraj,
+            milkyWay: mw,
+            showSun: true,
+            showMoon: true,
+            showMilkyWay: true,
+          ),
+        ),
+      ),
+    );
+
+    // Verify Milky Way card and legend
+    expect(find.text('🌌 MW Core'), findsOneWidget);
+    expect(find.text('Milky Way'), findsOneWidget);
+
+    const moonPhase = MoonPhaseData(
+      phaseType: 4,
+      name: "Full Moon",
+      illuminationFraction: 0.99,
+      illuminationPercent: 99,
+      ageDays: 14.8,
+      daysToFullMoon: 29.5,
+      daysToNewMoon: 14.8,
+    );
+
+    // Test in ARCameraView
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ARCameraView(
+            sunPosition: sunPos,
+            moonPosition: moonPos,
+            moonPhase: moonPhase,
+            sunTrajectory: sunTraj,
+            moonTrajectory: moonTraj,
+            milkyWay: mw,
+            currentTimeStr: "23:00",
+            showMilkyWay: true,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('🌌 Milky Way'), findsOneWidget);
+  });
 }

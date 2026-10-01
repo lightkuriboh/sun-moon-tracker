@@ -104,5 +104,26 @@ void main() {
       expect(loc.longitude, 138.7274);
       expect(loc.utcOffsetHours, 9.0);
     });
+
+    test('MilkyWayData holds corePosition and planePoints', () {
+      const core = CelestialPosition(
+        azimuth: 245.0,
+        altitude: 42.0,
+        distance: 26000.0,
+        isAboveHorizon: true,
+      );
+      const mw = MilkyWayData(
+        corePosition: core,
+        planePoints: [
+          TrajectoryPointData(hour: 0, minute: 0, timeStr: "0°", azimuth: 245, altitude: 42, isAboveHorizon: true),
+        ],
+        isCoreAboveHorizon: true,
+      );
+
+      expect(mw.corePosition.azimuth, 245.0);
+      expect(mw.corePosition.altitude, 42.0);
+      expect(mw.isCoreAboveHorizon, isTrue);
+      expect(mw.planePoints.length, 1);
+    });
   });
 }

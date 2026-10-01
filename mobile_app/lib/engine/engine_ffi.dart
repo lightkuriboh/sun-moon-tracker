@@ -344,6 +344,85 @@ class LandscapeEngineBridge {
     return list;
   }
 
+  static MilkyWayData calculateMilkyWay({
+    required DateTime date,
+    required int hour,
+    required int minute,
+    required double utcOffset,
+    required double lat,
+    required double lon,
+    int stepDegrees = 5,
+  }) {
+    final jd = _julianDate(date, hour, minute, utcOffset);
+
+    // 1. Galactic Center (Sagittarius A*): RA = 17h 45.7m (266.4168°), Dec = -29.0078°
+    final corePos = _raDecToHorizontal(
+      266.4168 * math.pi / 180.0,
+      -29.0078 * math.pi / 180.0,
+      jd,
+      lat,
+      lon,
+      distance: 26000.0,
+    );
+
+    // 2. Galactic Plane Equator (IAU J2000 definition: NGP at RA 192.8595°, Dec 27.1283°, l0 = 33.0°)
+    final ngpRa = 192.85948 * math.pi / 180.0;
+    final ngpDec = 27.12825 * math.pi / 180.0;
+    final l0 = 33.0 * math.pi / 180.0;
+
+    final planePoints = <TrajectoryPointData>[];
+    for (int lDeg = 0; lDeg <= 360; lDeg += stepDegrees) {
+      final lRad = lDeg * math.pi / 180.0;
+      final deltaL = lRad - l0;
+
+      final delta = math.asin(math.cos(ngpDec) * math.sin(deltaL));
+      final deltaRa = math.atan2(math.cos(deltaL), -math.sin(ngpDec) * math.sin(deltaL));
+      final alpha = (ngpRa + deltaRa) % (2 * math.pi);
+
+      final ptPos = _raDecToHorizontal(alpha, delta, jd, lat, lon);
+      planePoints.add(TrajectoryPointData(
+        hour: hour,
+        minute: minute,
+        timeStr: "$lDeg°",
+        azimuth: ptPos.azimuth,
+        altitude: ptPos.altitude,
+        isAboveHorizon: ptPos.isAboveHorizon,
+      ));
+    }
+
+    return MilkyWayData(
+      corePosition: corePos,
+      planePoints: planePoints,
+      isCoreAboveHorizon: corePos.isAboveHorizon,
+    );
+  }
+
+  static CelestialPosition _raDecToHorizontal(
+    double alphaRad,
+    double deltaRad,
+    double jd,
+    double lat,
+    double lon, {
+    double distance = 1.0,
+  }) {
+    final gmst = (280.46061837 + 360.98564736629 * (jd - 2451545.0)) % 360.0;
+    final lst = (gmst + lon) * math.pi / 180.0;
+    final hourAngle = lst - alphaRad;
+    final phi = lat * math.pi / 180.0;
+    final sinAlt = math.sin(phi) * math.sin(deltaRad) + math.cos(phi) * math.cos(deltaRad) * math.cos(hourAngle);
+    final alt = math.asin(sinAlt.clamp(-1.0, 1.0)) * 180.0 / math.pi;
+    final y = -math.cos(deltaRad) * math.sin(hourAngle);
+    final x = math.sin(deltaRad) * math.cos(phi) - math.cos(deltaRad) * math.sin(phi) * math.cos(hourAngle);
+    double az = (math.atan2(y, x) * 180.0 / math.pi) % 360.0;
+    if (az < 0) az += 360.0;
+    return CelestialPosition(
+      azimuth: az,
+      altitude: alt,
+      distance: distance,
+      isAboveHorizon: alt > 0.0,
+    );
+  }
+
   // --- Dart Fallback Algorithms ---
   static double _julianDate(DateTime d, int h, int min, double utcOffset) {
     int y = d.year;

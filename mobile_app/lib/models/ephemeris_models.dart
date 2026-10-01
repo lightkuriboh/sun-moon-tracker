@@ -133,3 +133,15 @@ class ObserverLocation {
     required this.utcOffsetHours,
   });
 }
+
+class MilkyWayData {
+  final CelestialPosition corePosition;
+  final List<TrajectoryPointData> planePoints;
+  final bool isCoreAboveHorizon;
+
+  const MilkyWayData({
+    required this.corePosition,
+    required this.planePoints,
+    required this.isCoreAboveHorizon,
+  });
+}

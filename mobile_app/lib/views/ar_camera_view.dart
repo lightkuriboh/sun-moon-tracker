@@ -15,11 +15,14 @@ class ARCameraView extends StatefulWidget {
   final List<TrajectoryPointData> moonTrajectory;
   final String currentTimeStr;
   final int currentMinuteOfDay;
+  final MilkyWayData? milkyWay;
   final bool showSun;
   final bool showMoon;
+  final bool showMilkyWay;
   final bool showGrid;
   final ValueChanged<bool>? onToggleSun;
   final ValueChanged<bool>? onToggleMoon;
+  final ValueChanged<bool>? onToggleMilkyWay;
 
   const ARCameraView({
     super.key,
@@ -30,11 +33,14 @@ class ARCameraView extends StatefulWidget {
     required this.moonTrajectory,
     required this.currentTimeStr,
     this.currentMinuteOfDay = 720,
+    this.milkyWay,
     this.showSun = true,
     this.showMoon = true,
+    this.showMilkyWay = true,
     this.showGrid = true,
     this.onToggleSun,
     this.onToggleMoon,
+    this.onToggleMilkyWay,
   });
 
   @override
@@ -224,8 +230,10 @@ class _ARCameraViewState extends State<ARCameraView> {
               moonTrajectory: widget.moonTrajectory,
               currentTimeStr: widget.currentTimeStr,
               currentMinuteOfDay: widget.currentMinuteOfDay,
+              milkyWay: widget.milkyWay,
               showSun: widget.showSun,
               showMoon: widget.showMoon,
+              showMilkyWay: widget.showMilkyWay,
               showGrid: widget.showGrid,
             ),
           ),
@@ -234,8 +242,10 @@ class _ARCameraViewState extends State<ARCameraView> {
           Positioned(
             top: 16,
             right: 16,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              alignment: WrapAlignment.end,
               children: [
                 _buildARFilterChip(
                   label: "☀️ Sun",
@@ -245,7 +255,6 @@ class _ARCameraViewState extends State<ARCameraView> {
                     widget.onToggleSun?.call(!widget.showSun);
                   },
                 ),
-                const SizedBox(width: 8),
                 _buildARFilterChip(
                   label: "🌙 Moon",
                   active: widget.showMoon,
@@ -254,7 +263,14 @@ class _ARCameraViewState extends State<ARCameraView> {
                     widget.onToggleMoon?.call(!widget.showMoon);
                   },
                 ),
-                const SizedBox(width: 8),
+                _buildARFilterChip(
+                  label: "🌌 Milky Way",
+                  active: widget.showMilkyWay,
+                  activeColor: const Color(0xFFA855F7),
+                  onTap: () {
+                    widget.onToggleMilkyWay?.call(!widget.showMilkyWay);
+                  },
+                ),
                 _buildARFilterChip(
                   label: "🧭 3D Compass",
                   active: _show3DCompass,
@@ -307,8 +323,10 @@ class _ARCameraViewState extends State<ARCameraView> {
                             moonPosition: widget.moonPosition,
                             sunTrajectory: widget.sunTrajectory,
                             moonTrajectory: widget.moonTrajectory,
+                            milkyWay: widget.milkyWay,
                             showSun: widget.showSun,
                             showMoon: widget.showMoon,
+                            showMilkyWay: widget.showMilkyWay,
                             heading: _heading,
                             pitch: (_pitch + 90.0).clamp(0.0, 90.0),
                             roll: _roll,
@@ -415,8 +433,10 @@ class AROverlayPainter extends CustomPainter {
   final List<TrajectoryPointData> moonTrajectory;
   final String currentTimeStr;
   final int currentMinuteOfDay;
+  final MilkyWayData? milkyWay;
   final bool showSun;
   final bool showMoon;
+  final bool showMilkyWay;
   final bool showGrid;
 
   static const double fovH = 65.0; // Horizontal field of view in degrees
@@ -437,8 +457,10 @@ class AROverlayPainter extends CustomPainter {
     required this.moonTrajectory,
     required this.currentTimeStr,
     this.currentMinuteOfDay = 720,
+    this.milkyWay,
     required this.showSun,
     required this.showMoon,
+    this.showMilkyWay = true,
     required this.showGrid,
   }) {
     final hR = heading * math.pi / 180.0;
@@ -530,7 +552,90 @@ class AROverlayPainter extends CustomPainter {
       _drawOffscreenPointer(canvas, size, moonPosition, const Color(0xFF38BDF8), "Moon", false);
     }
 
+    if (showMilkyWay && milkyWay != null) {
+      _drawMilkyWayArch(canvas, size, milkyWay!.planePoints);
+      _drawGalacticCore(canvas, size, milkyWay!.corePosition);
+    }
+
     _drawReticle(canvas, size);
+  }
+
+  void _drawMilkyWayArch(Canvas canvas, Size size, List<TrajectoryPointData> points) {
+    if (points.isEmpty) return;
+
+    final glowPaint = Paint()
+      ..color = const Color(0xFFA855F7).withValues(alpha: 0.35)
+      ..strokeWidth = 14.0
+      ..style = PaintingStyle.stroke
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+
+    final spinePaint = Paint()
+      ..color = const Color(0xFFC084FC).withValues(alpha: 0.65)
+      ..strokeWidth = 3.0
+      ..style = PaintingStyle.stroke;
+
+    final starPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.8)
+      ..style = PaintingStyle.fill;
+
+    Offset? prev;
+    int idx = 0;
+    for (final pt in points) {
+      final p = _project(pt.azimuth, pt.altitude, size);
+      if (p != null) {
+        if (prev != null && (p - prev).distance < size.width * 0.5) {
+          canvas.drawLine(prev, p, glowPaint);
+          canvas.drawLine(prev, p, spinePaint);
+          if (idx % 3 == 0) {
+            canvas.drawCircle(p, 1.5, starPaint);
+          }
+        }
+        prev = p;
+      } else {
+        prev = null;
+      }
+      idx++;
+    }
+  }
+
+  void _drawGalacticCore(Canvas canvas, Size size, CelestialPosition core) {
+    final p = _project(core.azimuth, core.altitude, size);
+    if (p == null) return;
+
+    // Glowing core nebula
+    final coreAura = Paint()
+      ..color = const Color(0xFFA855F7).withValues(alpha: 0.4)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
+    canvas.drawCircle(p, 24, coreAura);
+
+    // Inner bright galactic center
+    canvas.drawCircle(p, 9, Paint()..color = const Color(0xFFE9D5FF));
+    canvas.drawCircle(p, 9, Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 2);
+
+    // Reticle crosshair
+    final reticlePaint = Paint()
+      ..color = const Color(0xFFC084FC).withValues(alpha: 0.7)
+      ..strokeWidth = 1.2;
+    canvas.drawLine(Offset(p.dx - 16, p.dy), Offset(p.dx - 11, p.dy), reticlePaint);
+    canvas.drawLine(Offset(p.dx + 11, p.dy), Offset(p.dx + 16, p.dy), reticlePaint);
+    canvas.drawLine(Offset(p.dx, p.dy - 16), Offset(p.dx, p.dy - 11), reticlePaint);
+    canvas.drawLine(Offset(p.dx, p.dy + 11), Offset(p.dx, p.dy + 16), reticlePaint);
+
+    // Text Label
+    final tp = TextPainter(
+      text: TextSpan(
+        text: "🌌 Milky Way Core\nAlt: ${core.altitude >= 0 ? "+" : ""}${core.altitude.toStringAsFixed(1)}° • Az: ${core.azimuth.toStringAsFixed(0)}°",
+        style: const TextStyle(
+          color: Color(0xFFF3E8FF),
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          shadows: [Shadow(color: Colors.black, blurRadius: 6)],
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy + 16));
   }
 
   void _drawHorizonAndPitch(Canvas canvas, Size size) {

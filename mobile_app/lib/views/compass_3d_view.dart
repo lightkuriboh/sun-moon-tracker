@@ -15,8 +15,10 @@ class Compass3DView extends StatefulWidget {
   final CelestialPosition moonPosition;
   final List<TrajectoryPointData> sunTrajectory;
   final List<TrajectoryPointData> moonTrajectory;
+  final MilkyWayData? milkyWay;
   final bool showSun;
   final bool showMoon;
+  final bool showMilkyWay;
 
   const Compass3DView({
     super.key,
@@ -24,8 +26,10 @@ class Compass3DView extends StatefulWidget {
     required this.moonPosition,
     required this.sunTrajectory,
     required this.moonTrajectory,
+    this.milkyWay,
     this.showSun = true,
     this.showMoon = true,
+    this.showMilkyWay = true,
   });
 
   @override
@@ -244,8 +248,10 @@ class _Compass3DViewState extends State<Compass3DView> {
                   moonPosition: widget.moonPosition,
                   sunTrajectory: widget.sunTrajectory,
                   moonTrajectory: widget.moonTrajectory,
+                  milkyWay: widget.milkyWay,
                   showSun: widget.showSun,
                   showMoon: widget.showMoon,
+                  showMilkyWay: widget.showMilkyWay,
                   heading: _heading,
                   pitch: _pitch,
                   roll: _roll,
@@ -254,7 +260,7 @@ class _Compass3DViewState extends State<Compass3DView> {
             ),
             const SizedBox(height: 16),
 
-            // Informational Data Cards (Sun & Moon position readouts)
+            // Informational Data Cards (Sun, Moon & Milky Way Core readouts)
             Row(
               children: [
                 if (widget.showSun)
@@ -267,7 +273,8 @@ class _Compass3DViewState extends State<Compass3DView> {
                       accentColor: const Color(0xFFFFB703),
                     ),
                   ),
-                if (widget.showSun && widget.showMoon) const SizedBox(width: 10),
+                if (widget.showSun && (widget.showMoon || (widget.showMilkyWay && widget.milkyWay != null)))
+                  const SizedBox(width: 8),
                 if (widget.showMoon)
                   Expanded(
                     child: _buildPosCard(
@@ -278,18 +285,31 @@ class _Compass3DViewState extends State<Compass3DView> {
                       accentColor: const Color(0xFF38BDF8),
                     ),
                   ),
+                if (widget.showMilkyWay && widget.milkyWay != null) ...[
+                  if (widget.showMoon) const SizedBox(width: 8),
+                  Expanded(
+                    child: _buildPosCard(
+                      title: "🌌 MW Core",
+                      azimuth: widget.milkyWay!.corePosition.azimuth,
+                      altitude: widget.milkyWay!.corePosition.altitude,
+                      isAbove: widget.milkyWay!.isCoreAboveHorizon,
+                      accentColor: const Color(0xFFA855F7),
+                    ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 16),
 
             // Legend
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 12,
+              runSpacing: 6,
               children: [
                 _buildLegend(const Color(0xFFFFB703), "Sun Arc & Line", widget.showSun),
-                const SizedBox(width: 14),
                 _buildLegend(const Color(0xFF38BDF8), "Moon Arc & Line", widget.showMoon),
-                const SizedBox(width: 14),
+                _buildLegend(const Color(0xFFA855F7), "Milky Way", widget.showMilkyWay),
                 _buildLegend(const Color(0xFFF43F5E), "North (0°)", true),
               ],
             ),
@@ -344,7 +364,7 @@ class _Compass3DViewState extends State<Compass3DView> {
     required Color accentColor,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
       decoration: BoxDecoration(
         color: const Color(0xFF0F172A),
         borderRadius: BorderRadius.circular(10),
@@ -352,35 +372,40 @@ class _Compass3DViewState extends State<Compass3DView> {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                title,
-                style: TextStyle(color: accentColor, fontWeight: FontWeight.bold, fontSize: 13),
+              Flexible(
+                child: Text(
+                  title,
+                  style: TextStyle(color: accentColor, fontWeight: FontWeight.bold, fontSize: 11),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              Text(
-                isAbove ? "Above Horizon" : "Below Horizon",
-                style: TextStyle(
-                  color: isAbove ? const Color(0xFF4ADE80) : Colors.white38,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
+              const SizedBox(width: 4),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isAbove ? const Color(0xFF4ADE80) : Colors.white24,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 6,
             children: [
               Text(
-                "Alt: ${altitude >= 0 ? "+" : ""}${altitude.toStringAsFixed(1)}°",
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                "Alt: ${altitude >= 0 ? "+" : ""}${altitude.toStringAsFixed(0)}°",
+                style: const TextStyle(color: Colors.white, fontSize: 10),
               ),
               Text(
-                "Az: ${azimuth.toStringAsFixed(1)}°",
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                "Az: ${azimuth.toStringAsFixed(0)}°",
+                style: const TextStyle(color: Colors.white70, fontSize: 10),
               ),
             ],
           ),
@@ -415,8 +440,10 @@ class Compass3DSphere extends StatelessWidget {
   final CelestialPosition moonPosition;
   final List<TrajectoryPointData> sunTrajectory;
   final List<TrajectoryPointData> moonTrajectory;
+  final MilkyWayData? milkyWay;
   final bool showSun;
   final bool showMoon;
+  final bool showMilkyWay;
   final double heading; // 0 = North, 90 = East, etc.
   final double pitch;   // 0 = flat face up (top-down), 90 = side profile
   final double roll;
@@ -428,8 +455,10 @@ class Compass3DSphere extends StatelessWidget {
     required this.moonPosition,
     required this.sunTrajectory,
     required this.moonTrajectory,
+    this.milkyWay,
     this.showSun = true,
     this.showMoon = true,
+    this.showMilkyWay = true,
     this.heading = 0.0,
     this.pitch = 0.0,
     this.roll = 0.0,
@@ -444,8 +473,10 @@ class Compass3DSphere extends StatelessWidget {
         moonPosition: moonPosition,
         sunTrajectory: sunTrajectory,
         moonTrajectory: moonTrajectory,
+        milkyWay: milkyWay,
         showSun: showSun,
         showMoon: showMoon,
+        showMilkyWay: showMilkyWay,
         heading: heading,
         pitch: pitch,
         roll: roll,
@@ -462,8 +493,10 @@ class Compass3DPainter extends CustomPainter {
   final CelestialPosition moonPosition;
   final List<TrajectoryPointData> sunTrajectory;
   final List<TrajectoryPointData> moonTrajectory;
+  final MilkyWayData? milkyWay;
   final bool showSun;
   final bool showMoon;
+  final bool showMilkyWay;
   final double heading;
   final double pitch;
   final double roll;
@@ -474,8 +507,10 @@ class Compass3DPainter extends CustomPainter {
     required this.moonPosition,
     required this.sunTrajectory,
     required this.moonTrajectory,
+    this.milkyWay,
     required this.showSun,
     required this.showMoon,
+    this.showMilkyWay = true,
     required this.heading,
     required this.pitch,
     required this.roll,
@@ -635,12 +670,163 @@ class Compass3DPainter extends CustomPainter {
       );
     }
 
-    // 8. Sphere Center Pivot Marker
+    // 8. Milky Way Arch and Galactic Core
+    if (showMilkyWay && milkyWay != null) {
+      _drawMilkyWay(
+        canvas: canvas,
+        center: center,
+        radius: radius,
+        milkyWay: milkyWay!,
+      );
+    }
+
+    // 9. Sphere Center Pivot Marker
     canvas.drawCircle(
       center,
       isMini ? 2.5 : 3.5,
       Paint()..color = Colors.white70,
     );
+  }
+
+  void _drawMilkyWay({
+    required Canvas canvas,
+    required Offset center,
+    required double radius,
+    required MilkyWayData milkyWay,
+  }) {
+    // 1. Galactic Plane Arch (Stellar nebula ribbon)
+    if (milkyWay.planePoints.isNotEmpty) {
+      final abovePath = Path();
+      final belowPath = Path();
+      bool startedAbove = false;
+      bool startedBelow = false;
+
+      for (final pt in milkyWay.planePoints) {
+        final screenPt = _projectToScreen(pt.azimuth, pt.altitude, center, radius);
+        if (pt.isAboveHorizon) {
+          if (!startedAbove) {
+            abovePath.moveTo(screenPt.x, screenPt.y);
+            startedAbove = true;
+          } else {
+            abovePath.lineTo(screenPt.x, screenPt.y);
+          }
+          startedBelow = false;
+        } else {
+          if (!startedBelow) {
+            belowPath.moveTo(screenPt.x, screenPt.y);
+            startedBelow = true;
+          } else {
+            belowPath.lineTo(screenPt.x, screenPt.y);
+          }
+          startedAbove = false;
+        }
+      }
+
+      // Outer nebula glow
+      canvas.drawPath(
+        abovePath,
+        Paint()
+          ..color = const Color(0xFFA855F7).withValues(alpha: isMini ? 0.3 : 0.45)
+          ..strokeWidth = isMini ? 3.0 : 5.0
+          ..style = PaintingStyle.stroke
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
+
+      // Core nebula spine
+      canvas.drawPath(
+        abovePath,
+        Paint()
+          ..color = const Color(0xFFC084FC).withValues(alpha: isMini ? 0.6 : 0.8)
+          ..strokeWidth = isMini ? 1.5 : 2.0
+          ..style = PaintingStyle.stroke,
+      );
+
+      // Below horizon subtle trace
+      canvas.drawPath(
+        belowPath,
+        Paint()
+          ..color = const Color(0xFFA855F7).withValues(alpha: 0.15)
+          ..strokeWidth = isMini ? 1.0 : 1.2
+          ..style = PaintingStyle.stroke,
+      );
+    }
+
+    // 2. Galactic Center (Sagittarius A*) Core
+    final core = milkyWay.corePosition;
+    final corePt = _projectToScreen(core.azimuth, core.altitude, center, radius);
+    final footPt = _projectToScreen(core.azimuth, 0.0, center, radius);
+    const coreColor = Color(0xFFC084FC);
+
+    // Ray line from center to core
+    canvas.drawLine(
+      center,
+      Offset(corePt.x, corePt.y),
+      Paint()
+        ..color = coreColor.withValues(alpha: core.isAboveHorizon ? 0.6 : 0.25)
+        ..strokeWidth = isMini ? 1.0 : 1.5,
+    );
+
+    // Drop line from core to horizontal compass plane
+    if (core.altitude.abs() > 1.0) {
+      canvas.drawLine(
+        Offset(corePt.x, corePt.y),
+        Offset(footPt.x, footPt.y),
+        Paint()
+          ..color = coreColor.withValues(alpha: 0.3)
+          ..strokeWidth = 1.0
+          ..style = PaintingStyle.stroke,
+      );
+
+      // Footprint marker on the compass disc
+      canvas.drawCircle(
+        Offset(footPt.x, footPt.y),
+        isMini ? 2.0 : 2.5,
+        Paint()..color = coreColor.withValues(alpha: 0.6),
+      );
+    }
+
+    // Radiant core aura & star cluster nucleus
+    final coreRadius = isMini ? 3.5 : 6.0;
+    canvas.drawCircle(
+      Offset(corePt.x, corePt.y),
+      coreRadius * 2.2,
+      Paint()
+        ..color = const Color(0xFFA855F7).withValues(alpha: core.isAboveHorizon ? 0.4 : 0.15)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+
+    canvas.drawCircle(
+      Offset(corePt.x, corePt.y),
+      coreRadius,
+      Paint()..color = core.isAboveHorizon ? const Color(0xFFE9D5FF) : const Color(0xFF9333EA),
+    );
+
+    canvas.drawCircle(
+      Offset(corePt.x, corePt.y),
+      coreRadius,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+
+    if (!isMini) {
+      final labelText = "🌌 MW Core (${core.altitude >= 0 ? "+" : ""}${core.altitude.toStringAsFixed(0)}°)";
+      final tp = TextPainter(
+        text: TextSpan(
+          text: labelText,
+          style: const TextStyle(
+            color: Color(0xFFE9D5FF),
+            fontWeight: FontWeight.bold,
+            fontSize: 10,
+            shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      tp.paint(canvas, Offset(corePt.x + coreRadius + 4, corePt.y - tp.height / 2));
+    }
   }
 
   void _drawCelestialGrid(Canvas canvas, Offset center, double radius) {
