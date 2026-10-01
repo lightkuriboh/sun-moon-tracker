@@ -2,6 +2,7 @@ import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
 import '../models/ephemeris_models.dart';
+import '../models/constellations_catalog.dart';
 
 // FFI Struct Definitions matching landscape_engine_c.h
 final class CCelestialPosition extends ffi.Struct {
@@ -396,6 +397,65 @@ class LandscapeEngineBridge {
       isCoreAboveHorizon: corePos.isAboveHorizon,
     );
   }
+
+  static List<ConstellationData> calculateConstellations({
+    required DateTime date,
+    required int hour,
+    required int minute,
+    required double utcOffset,
+    required double lat,
+    required double lon,
+    Set<String>? selectedIds,
+  }) {
+    final jd = _julianDate(date, hour, minute, utcOffset);
+    final results = <ConstellationData>[];
+
+    for (final def in ConstellationCatalog.all) {
+      if (selectedIds != null && !selectedIds.contains(def.id)) {
+        continue;
+      }
+
+      final stars = <ConstellationStar>[];
+      double sumAz = 0.0;
+      double sumAlt = 0.0;
+      bool anyAbove = false;
+
+      for (final sDef in def.stars) {
+        final alphaRad = (sDef.raHours * 15.0) * math.pi / 180.0;
+        final deltaRad = sDef.decDeg * math.pi / 180.0;
+        final pos = _raDecToHorizontal(alphaRad, deltaRad, jd, lat, lon);
+
+        stars.add(ConstellationStar(
+          name: sDef.name,
+          azimuth: pos.azimuth,
+          altitude: pos.altitude,
+          magnitude: sDef.magnitude,
+          isAboveHorizon: pos.isAboveHorizon,
+        ));
+
+        sumAz += pos.azimuth;
+        sumAlt += pos.altitude;
+        if (pos.isAboveHorizon) anyAbove = true;
+      }
+
+      final n = stars.isEmpty ? 1 : stars.length;
+      results.add(ConstellationData(
+        id: def.id,
+        name: def.name,
+        englishName: def.englishName,
+        category: def.category,
+        description: def.description,
+        stars: stars,
+        lines: def.lines,
+        centerAzimuth: sumAz / n,
+        centerAltitude: sumAlt / n,
+        isAnyStarAboveHorizon: anyAbove,
+      ));
+    }
+
+    return results;
+  }
+
 
   static CelestialPosition _raDecToHorizontal(
     double alphaRad,

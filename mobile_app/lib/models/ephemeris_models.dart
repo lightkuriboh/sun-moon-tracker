@@ -145,3 +145,80 @@ class MilkyWayData {
     required this.isCoreAboveHorizon,
   });
 }
+
+class ConstellationStarDef {
+  final String name;
+  final double raHours; // Right ascension in hours (0.0 - 24.0)
+  final double decDeg;  // Declination in degrees (-90.0 to +90.0)
+  final double magnitude; // Apparent visual magnitude (lower is brighter)
+
+  const ConstellationStarDef({
+    required this.name,
+    required this.raHours,
+    required this.decDeg,
+    required this.magnitude,
+  });
+}
+
+class ConstellationDef {
+  final String id;
+  final String name;
+  final String englishName;
+  final String category;
+  final String description;
+  final List<ConstellationStarDef> stars;
+  final List<List<int>> lines; // pairs of star indices [i, j]
+
+  const ConstellationDef({
+    required this.id,
+    required this.name,
+    required this.englishName,
+    required this.category,
+    required this.description,
+    required this.stars,
+    required this.lines,
+  });
+}
+
+class ConstellationStar {
+  final String name;
+  final double azimuth;
+  final double altitude;
+  final double magnitude;
+  final bool isAboveHorizon;
+
+  const ConstellationStar({
+    required this.name,
+    required this.azimuth,
+    required this.altitude,
+    required this.magnitude,
+    required this.isAboveHorizon,
+  });
+}
+
+class ConstellationData {
+  final String id;
+  final String name;
+  final String englishName;
+  final String category;
+  final String description;
+  final List<ConstellationStar> stars;
+  final List<List<int>> lines;
+  final double centerAzimuth;
+  final double centerAltitude;
+  final bool isAnyStarAboveHorizon;
+
+  const ConstellationData({
+    required this.id,
+    required this.name,
+    required this.englishName,
+    required this.category,
+    required this.description,
+    required this.stars,
+    required this.lines,
+    required this.centerAzimuth,
+    required this.centerAltitude,
+    required this.isAnyStarAboveHorizon,
+  });
+}
+

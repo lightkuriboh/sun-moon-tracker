@@ -16,9 +16,12 @@ class Compass3DView extends StatefulWidget {
   final List<TrajectoryPointData> sunTrajectory;
   final List<TrajectoryPointData> moonTrajectory;
   final MilkyWayData? milkyWay;
+  final List<ConstellationData>? constellations;
   final bool showSun;
   final bool showMoon;
   final bool showMilkyWay;
+  final bool showConstellations;
+  final VoidCallback? onOpenConstellations;
 
   const Compass3DView({
     super.key,
@@ -27,9 +30,12 @@ class Compass3DView extends StatefulWidget {
     required this.sunTrajectory,
     required this.moonTrajectory,
     this.milkyWay,
+    this.constellations,
     this.showSun = true,
     this.showMoon = true,
     this.showMilkyWay = true,
+    this.showConstellations = true,
+    this.onOpenConstellations,
   });
 
   @override
@@ -198,9 +204,11 @@ class _Compass3DViewState extends State<Compass3DView> {
             ),
             const SizedBox(height: 12),
 
-            // Mode controls (Sensor Follow & Snap Flat)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            // Mode controls (Sensor Follow, Snap Flat & Constellations)
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 _buildActionButton(
                   icon: _followSensors ? Icons.sensors : Icons.sensors_off,
@@ -208,13 +216,21 @@ class _Compass3DViewState extends State<Compass3DView> {
                   active: _followSensors,
                   onTap: _toggleSensorFollow,
                 ),
-                const SizedBox(width: 10),
                 _buildActionButton(
                   icon: Icons.stay_current_portrait_outlined,
                   label: "Snap Flat",
                   active: isFlat,
                   onTap: _snapFlat,
                 ),
+                if (widget.onOpenConstellations != null)
+                  _buildActionButton(
+                    icon: Icons.auto_awesome,
+                    label: widget.showConstellations
+                        ? "✨ Stars (${widget.constellations?.length ?? 0})"
+                        : "✨ Stars Off",
+                    active: widget.showConstellations,
+                    onTap: widget.onOpenConstellations!,
+                  ),
               ],
             ),
             const SizedBox(height: 16),
@@ -249,9 +265,11 @@ class _Compass3DViewState extends State<Compass3DView> {
                   sunTrajectory: widget.sunTrajectory,
                   moonTrajectory: widget.moonTrajectory,
                   milkyWay: widget.milkyWay,
+                  constellations: widget.constellations,
                   showSun: widget.showSun,
                   showMoon: widget.showMoon,
                   showMilkyWay: widget.showMilkyWay,
+                  showConstellations: widget.showConstellations,
                   heading: _heading,
                   pitch: _pitch,
                   roll: _roll,
@@ -310,6 +328,7 @@ class _Compass3DViewState extends State<Compass3DView> {
                 _buildLegend(const Color(0xFFFFB703), "Sun Arc & Line", widget.showSun),
                 _buildLegend(const Color(0xFF38BDF8), "Moon Arc & Line", widget.showMoon),
                 _buildLegend(const Color(0xFFA855F7), "Milky Way", widget.showMilkyWay),
+                _buildLegend(const Color(0xFF7DD3FC), "Constellations", widget.showConstellations),
                 _buildLegend(const Color(0xFFF43F5E), "North (0°)", true),
               ],
             ),
@@ -441,9 +460,11 @@ class Compass3DSphere extends StatelessWidget {
   final List<TrajectoryPointData> sunTrajectory;
   final List<TrajectoryPointData> moonTrajectory;
   final MilkyWayData? milkyWay;
+  final List<ConstellationData>? constellations;
   final bool showSun;
   final bool showMoon;
   final bool showMilkyWay;
+  final bool showConstellations;
   final double heading; // 0 = North, 90 = East, etc.
   final double pitch;   // 0 = flat face up (top-down), 90 = side profile
   final double roll;
@@ -456,9 +477,11 @@ class Compass3DSphere extends StatelessWidget {
     required this.sunTrajectory,
     required this.moonTrajectory,
     this.milkyWay,
+    this.constellations,
     this.showSun = true,
     this.showMoon = true,
     this.showMilkyWay = true,
+    this.showConstellations = true,
     this.heading = 0.0,
     this.pitch = 0.0,
     this.roll = 0.0,
@@ -474,9 +497,11 @@ class Compass3DSphere extends StatelessWidget {
         sunTrajectory: sunTrajectory,
         moonTrajectory: moonTrajectory,
         milkyWay: milkyWay,
+        constellations: constellations,
         showSun: showSun,
         showMoon: showMoon,
         showMilkyWay: showMilkyWay,
+        showConstellations: showConstellations,
         heading: heading,
         pitch: pitch,
         roll: roll,
@@ -494,9 +519,11 @@ class Compass3DPainter extends CustomPainter {
   final List<TrajectoryPointData> sunTrajectory;
   final List<TrajectoryPointData> moonTrajectory;
   final MilkyWayData? milkyWay;
+  final List<ConstellationData>? constellations;
   final bool showSun;
   final bool showMoon;
   final bool showMilkyWay;
+  final bool showConstellations;
   final double heading;
   final double pitch;
   final double roll;
@@ -508,9 +535,11 @@ class Compass3DPainter extends CustomPainter {
     required this.sunTrajectory,
     required this.moonTrajectory,
     this.milkyWay,
+    this.constellations,
     required this.showSun,
     required this.showMoon,
     this.showMilkyWay = true,
+    this.showConstellations = true,
     required this.heading,
     required this.pitch,
     required this.roll,
@@ -680,12 +709,119 @@ class Compass3DPainter extends CustomPainter {
       );
     }
 
-    // 9. Sphere Center Pivot Marker
+    // 9. Constellations (Asterism lines, star nodes, and labels)
+    if (showConstellations && constellations != null && constellations!.isNotEmpty) {
+      _drawConstellations(
+        canvas: canvas,
+        center: center,
+        radius: radius,
+        constellations: constellations!,
+      );
+    }
+
+    // 10. Sphere Center Pivot Marker
     canvas.drawCircle(
       center,
       isMini ? 2.5 : 3.5,
       Paint()..color = Colors.white70,
     );
+  }
+
+  void _drawConstellations({
+    required Canvas canvas,
+    required Offset center,
+    required double radius,
+    required List<ConstellationData> constellations,
+  }) {
+    final linePaint = Paint()
+      ..color = const Color(0x997DD3FC)
+      ..strokeWidth = isMini ? 0.8 : 1.2
+      ..style = PaintingStyle.stroke;
+
+    final starPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+
+    final starGlowPaint = Paint()
+      ..color = const Color(0x6638BDF8)
+      ..style = PaintingStyle.fill;
+
+    for (final c in constellations) {
+      final projectedStars = <_Point3D>[];
+      for (final star in c.stars) {
+        projectedStars.add(_projectToScreen(star.azimuth, star.altitude, center, radius));
+      }
+
+      // Draw stick figure lines
+      for (final line in c.lines) {
+        if (line.length >= 2) {
+          final iA = line[0];
+          final iB = line[1];
+          if (iA < projectedStars.length && iB < projectedStars.length) {
+            final pA = projectedStars[iA];
+            final pB = projectedStars[iB];
+            if (!pA.isBehind || !pB.isBehind || pitch < 10.0) {
+              canvas.drawLine(Offset(pA.x, pA.y), Offset(pB.x, pB.y), linePaint);
+            }
+          }
+        }
+      }
+
+      // Draw star nodes
+      for (int i = 0; i < c.stars.length; i++) {
+        final star = c.stars[i];
+        final p = projectedStars[i];
+        if (p.isBehind && pitch > 15.0) continue;
+
+        final nodeRadius = isMini
+            ? 1.2
+            : (star.magnitude < 1.0 ? 3.0 : (star.magnitude < 2.5 ? 2.2 : 1.6));
+
+        if (!isMini && star.magnitude < 2.0) {
+          canvas.drawCircle(Offset(p.x, p.y), nodeRadius + 2.5, starGlowPaint);
+        }
+        canvas.drawCircle(Offset(p.x, p.y), nodeRadius, starPaint);
+      }
+
+      // Draw constellation label if not mini
+      if (!isMini && (c.isAnyStarAboveHorizon || pitch < 10.0)) {
+        final centerP = _projectToScreen(c.centerAzimuth, c.centerAltitude, center, radius);
+        if (!centerP.isBehind || pitch < 15.0) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: "✨ ${c.name}",
+              style: const TextStyle(
+                color: Color(0xFFBAE6FD),
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                shadows: [
+                  Shadow(color: Colors.black, blurRadius: 4),
+                ],
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+
+          final pillRect = Rect.fromCenter(
+            center: Offset(centerP.x, centerP.y - 12),
+            width: tp.width + 8,
+            height: tp.height + 4,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(pillRect, const Radius.circular(4)),
+            Paint()..color = const Color(0xCC0F172A),
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(pillRect, const Radius.circular(4)),
+            Paint()
+              ..color = const Color(0x6638BDF8)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 0.5,
+          );
+          tp.paint(canvas, Offset(pillRect.left + 4, pillRect.top + 2));
+        }
+      }
+    }
   }
 
   void _drawMilkyWay({
@@ -1124,4 +1260,7 @@ class _Point3D {
   final double y;
   final double z;
   const _Point3D(this.x, this.y, this.z);
+
+  bool get isBehind => z < -0.15;
 }
+

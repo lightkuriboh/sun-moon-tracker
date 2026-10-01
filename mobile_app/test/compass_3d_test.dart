@@ -246,4 +246,104 @@ void main() {
 
     expect(find.text('🌌 Milky Way'), findsOneWidget);
   });
+
+  testWidgets('Compass3DView and ARCameraView support constellation rendering and picker triggers', (WidgetTester tester) async {
+    const testConstellation = ConstellationData(
+      id: 'orion',
+      name: 'Orion',
+      englishName: 'The Hunter',
+      category: 'Equatorial',
+      description: 'Iconic constellation with Betelgeuse & Rigel',
+      stars: [
+        ConstellationStar(name: 'Betelgeuse', azimuth: 120, altitude: 35, magnitude: 0.5, isAboveHorizon: true),
+        ConstellationStar(name: 'Rigel', azimuth: 110, altitude: 25, magnitude: 0.1, isAboveHorizon: true),
+      ],
+      lines: [
+        [0, 1],
+      ],
+      centerAzimuth: 115,
+      centerAltitude: 30,
+      isAnyStarAboveHorizon: true,
+    );
+
+    bool openedPicker = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Compass3DView(
+            sunPosition: sunPos,
+            moonPosition: moonPos,
+            sunTrajectory: sunTraj,
+            moonTrajectory: moonTraj,
+            constellations: const [testConstellation],
+            showConstellations: true,
+            onOpenConstellations: () {
+              openedPicker = true;
+            },
+          ),
+        ),
+      ),
+    );
+
+    // Verify constellations button and legend
+    expect(find.text('✨ Stars (1)'), findsOneWidget);
+    expect(find.text('Constellations'), findsOneWidget);
+
+    // Tap button to verify callback
+    await tester.tap(find.text('✨ Stars (1)'));
+    await tester.pump();
+    expect(openedPicker, isTrue);
+
+    // Verify in ARCameraView
+    bool arOpenedPicker = false;
+    bool toggledStars = false;
+
+    const moonPhase = MoonPhaseData(
+      phaseType: 4,
+      name: "Full Moon",
+      illuminationFraction: 0.99,
+      illuminationPercent: 99,
+      ageDays: 14.8,
+      daysToFullMoon: 29.5,
+      daysToNewMoon: 14.8,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ARCameraView(
+            sunPosition: sunPos,
+            moonPosition: moonPos,
+            moonPhase: moonPhase,
+            sunTrajectory: sunTraj,
+            moonTrajectory: moonTraj,
+            currentTimeStr: "21:00",
+            constellations: const [testConstellation],
+            showConstellations: true,
+            onToggleConstellations: (val) {
+              toggledStars = true;
+            },
+            onOpenConstellationPicker: () {
+              arOpenedPicker = true;
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('✨ Stars'), findsOneWidget);
+    expect(find.text('Pick'), findsOneWidget);
+
+    // Tap Stars chip
+    await tester.tap(find.text('✨ Stars'));
+    await tester.pump();
+    expect(toggledStars, isTrue);
+
+    // Tap Pick button
+    await tester.tap(find.text('Pick'));
+    await tester.pump();
+    expect(arOpenedPicker, isTrue);
+  });
 }
+

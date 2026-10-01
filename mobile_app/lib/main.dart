@@ -7,6 +7,7 @@ import 'views/ar_camera_view.dart';
 import 'views/ephemeris_cards_view.dart';
 import 'views/compass_3d_view.dart';
 import 'views/timeline_scrubber.dart';
+import 'views/constellation_picker_sheet.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -75,9 +76,19 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   late CelestialPosition _currentSunPos;
   late CelestialPosition _currentMoonPos;
   late MilkyWayData _milkyWay;
+  late List<ConstellationData> _constellations;
+  Set<String> _selectedConstellationIds = {
+    'orion',
+    'ursa_major',
+    'cassiopeia',
+    'crux',
+    'scorpius',
+    'cygnus',
+  };
   bool _showSun = true;
   bool _showMoon = true;
   bool _showMilkyWay = true;
+  bool _showConstellations = true;
 
   @override
   void initState() {
@@ -163,6 +174,48 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
       lat: lat,
       lon: lon,
     );
+
+    _constellations = LandscapeEngineBridge.calculateConstellations(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: offset,
+      lat: lat,
+      lon: lon,
+      selectedIds: _selectedConstellationIds,
+    );
+  }
+
+  void _openConstellationPicker() async {
+    final h = _minuteOfDay ~/ 60;
+    final min = _minuteOfDay % 60;
+    final allCalculated = LandscapeEngineBridge.calculateConstellations(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: _location.utcOffsetHours,
+      lat: _location.latitude,
+      lon: _location.longitude,
+    );
+
+    final res = await ConstellationPickerSheet.show(
+      context: context,
+      currentSelectedIds: _selectedConstellationIds,
+      calculatedConstellations: allCalculated,
+      onSelectionChanged: (updated) {
+        setState(() {
+          _selectedConstellationIds = updated;
+          _updateCurrentTimePos();
+        });
+      },
+    );
+
+    if (res != null) {
+      setState(() {
+        _selectedConstellationIds = res;
+        _updateCurrentTimePos();
+      });
+    }
   }
 
   String _getPhotoTip() {
@@ -416,6 +469,44 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                             });
                           },
                         ),
+                        const SizedBox(width: 6),
+                        _buildFilterPill(
+                          label: "✨ Stars (${_selectedConstellationIds.length})",
+                          isSelected: _showConstellations,
+                          activeColor: const Color(0xFF38BDF8),
+                          onTap: () {
+                            setState(() {
+                              _showConstellations = !_showConstellations;
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                        GestureDetector(
+                          onTap: _openConstellationPicker,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1E293B),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.tune, size: 12, color: Color(0xFF38BDF8)),
+                                SizedBox(width: 4),
+                                Text(
+                                  "Choose",
+                                  style: TextStyle(
+                                    color: Color(0xFF38BDF8),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -436,21 +527,23 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   sunTrajectory: _sunTrajectory,
                   moonTrajectory: _moonTrajectory,
                   milkyWay: _milkyWay,
+                  constellations: _constellations,
                   currentTimeStr: timeStr,
                   currentMinuteOfDay: _minuteOfDay,
                   showSun: _showSun,
                   showMoon: _showMoon,
                   showMilkyWay: _showMilkyWay,
+                  showConstellations: _showConstellations,
                   onToggleSun: (val) {
                     setState(() {
                       _showSun = val;
-                      if (!_showSun && !_showMoon && !_showMilkyWay) _showMoon = true;
+                      if (!_showSun && !_showMoon && !_showMilkyWay && !_showConstellations) _showMoon = true;
                     });
                   },
                   onToggleMoon: (val) {
                     setState(() {
                       _showMoon = val;
-                      if (!_showSun && !_showMoon && !_showMilkyWay) _showSun = true;
+                      if (!_showSun && !_showMoon && !_showMilkyWay && !_showConstellations) _showSun = true;
                     });
                   },
                   onToggleMilkyWay: (val) {
@@ -458,6 +551,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                       _showMilkyWay = val;
                     });
                   },
+                  onToggleConstellations: (val) {
+                    setState(() {
+                      _showConstellations = val;
+                    });
+                  },
+                  onOpenConstellationPicker: _openConstellationPicker,
                 ),
                 EphemerisCardsView(
                   solarTimes: _solarTimes,
@@ -470,9 +569,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   sunTrajectory: _sunTrajectory,
                   moonTrajectory: _moonTrajectory,
                   milkyWay: _milkyWay,
+                  constellations: _constellations,
                   showSun: _showSun,
                   showMoon: _showMoon,
                   showMilkyWay: _showMilkyWay,
+                  showConstellations: _showConstellations,
+                  onOpenConstellations: _openConstellationPicker,
                 ),
               ],
             ),

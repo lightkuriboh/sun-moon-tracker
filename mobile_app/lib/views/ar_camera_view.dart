@@ -16,13 +16,17 @@ class ARCameraView extends StatefulWidget {
   final String currentTimeStr;
   final int currentMinuteOfDay;
   final MilkyWayData? milkyWay;
+  final List<ConstellationData>? constellations;
   final bool showSun;
   final bool showMoon;
   final bool showMilkyWay;
+  final bool showConstellations;
   final bool showGrid;
   final ValueChanged<bool>? onToggleSun;
   final ValueChanged<bool>? onToggleMoon;
   final ValueChanged<bool>? onToggleMilkyWay;
+  final ValueChanged<bool>? onToggleConstellations;
+  final VoidCallback? onOpenConstellationPicker;
 
   const ARCameraView({
     super.key,
@@ -34,13 +38,17 @@ class ARCameraView extends StatefulWidget {
     required this.currentTimeStr,
     this.currentMinuteOfDay = 720,
     this.milkyWay,
+    this.constellations,
     this.showSun = true,
     this.showMoon = true,
     this.showMilkyWay = true,
+    this.showConstellations = true,
     this.showGrid = true,
     this.onToggleSun,
     this.onToggleMoon,
     this.onToggleMilkyWay,
+    this.onToggleConstellations,
+    this.onOpenConstellationPicker,
   });
 
   @override
@@ -231,9 +239,11 @@ class _ARCameraViewState extends State<ARCameraView> {
               currentTimeStr: widget.currentTimeStr,
               currentMinuteOfDay: widget.currentMinuteOfDay,
               milkyWay: widget.milkyWay,
+              constellations: widget.constellations,
               showSun: widget.showSun,
               showMoon: widget.showMoon,
               showMilkyWay: widget.showMilkyWay,
+              showConstellations: widget.showConstellations,
               showGrid: widget.showGrid,
             ),
           ),
@@ -271,6 +281,37 @@ class _ARCameraViewState extends State<ARCameraView> {
                     widget.onToggleMilkyWay?.call(!widget.showMilkyWay);
                   },
                 ),
+                _buildARFilterChip(
+                  label: "✨ Stars",
+                  active: widget.showConstellations,
+                  activeColor: const Color(0xFF38BDF8),
+                  onTap: () {
+                    widget.onToggleConstellations?.call(!widget.showConstellations);
+                  },
+                ),
+                if (widget.onOpenConstellationPicker != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: GestureDetector(
+                      onTap: widget.onOpenConstellationPicker,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.8),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.tune, size: 12, color: Color(0xFF38BDF8)),
+                            SizedBox(width: 4),
+                            Text("Pick", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 _buildARFilterChip(
                   label: "🧭 3D Compass",
                   active: _show3DCompass,
@@ -324,9 +365,11 @@ class _ARCameraViewState extends State<ARCameraView> {
                             sunTrajectory: widget.sunTrajectory,
                             moonTrajectory: widget.moonTrajectory,
                             milkyWay: widget.milkyWay,
+                            constellations: widget.constellations,
                             showSun: widget.showSun,
                             showMoon: widget.showMoon,
                             showMilkyWay: widget.showMilkyWay,
+                            showConstellations: widget.showConstellations,
                             heading: _heading,
                             pitch: (_pitch + 90.0).clamp(0.0, 90.0),
                             roll: _roll,
@@ -434,9 +477,11 @@ class AROverlayPainter extends CustomPainter {
   final String currentTimeStr;
   final int currentMinuteOfDay;
   final MilkyWayData? milkyWay;
+  final List<ConstellationData>? constellations;
   final bool showSun;
   final bool showMoon;
   final bool showMilkyWay;
+  final bool showConstellations;
   final bool showGrid;
 
   static const double fovH = 65.0; // Horizontal field of view in degrees
@@ -458,9 +503,11 @@ class AROverlayPainter extends CustomPainter {
     required this.currentTimeStr,
     this.currentMinuteOfDay = 720,
     this.milkyWay,
+    this.constellations,
     required this.showSun,
     required this.showMoon,
     this.showMilkyWay = true,
+    this.showConstellations = true,
     required this.showGrid,
   }) {
     final hR = heading * math.pi / 180.0;
@@ -557,7 +604,132 @@ class AROverlayPainter extends CustomPainter {
       _drawGalacticCore(canvas, size, milkyWay!.corePosition);
     }
 
+    if (showConstellations && constellations != null && constellations!.isNotEmpty) {
+      _drawConstellations(canvas, size, constellations!);
+    }
+
     _drawReticle(canvas, size);
+  }
+
+  void _drawConstellations(Canvas canvas, Size size, List<ConstellationData> constellations) {
+    final linePaint = Paint()
+      ..color = const Color(0x997DD3FC)
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+
+    final lineGlowPaint = Paint()
+      ..color = const Color(0x4438BDF8)
+      ..strokeWidth = 4.0
+      ..style = PaintingStyle.stroke
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+
+    final starPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.fill;
+
+    final starGlowPaint = Paint()
+      ..color = const Color(0x6638BDF8)
+      ..style = PaintingStyle.fill;
+
+    for (final c in constellations) {
+      // 1. Project all stars of this constellation
+      final projectedStars = <Offset?>[];
+      for (final s in c.stars) {
+        projectedStars.add(_project(s.azimuth, s.altitude, size));
+      }
+
+      // 2. Draw lines between stars
+      for (final line in c.lines) {
+        if (line.length >= 2) {
+          final iA = line[0];
+          final iB = line[1];
+          if (iA < projectedStars.length && iB < projectedStars.length) {
+            final pA = projectedStars[iA];
+            final pB = projectedStars[iB];
+            if (pA != null && pB != null) {
+              if ((pA - pB).distance < size.width * 0.9) {
+                canvas.drawLine(pA, pB, lineGlowPaint);
+                canvas.drawLine(pA, pB, linePaint);
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Draw star nodes & major star names
+      for (int i = 0; i < c.stars.length; i++) {
+        final p = projectedStars[i];
+        if (p == null) continue;
+
+        if (p.dx < -20 || p.dx > size.width + 20 || p.dy < -20 || p.dy > size.height + 20) {
+          continue;
+        }
+
+        final star = c.stars[i];
+        final nodeRadius = (4.5 - star.magnitude * 0.6).clamp(2.0, 5.0);
+
+        if (star.magnitude < 2.0) {
+          canvas.drawCircle(p, nodeRadius + 3.0, starGlowPaint);
+        }
+        canvas.drawCircle(p, nodeRadius, starPaint);
+
+        if (star.magnitude < 1.5) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: star.name,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.85),
+                fontSize: 9,
+                fontWeight: FontWeight.w500,
+                shadows: const [Shadow(color: Colors.black, blurRadius: 3)],
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(canvas, Offset(p.dx + nodeRadius + 3, p.dy - 6));
+        }
+      }
+
+      // 4. Draw constellation name banner at centroid
+      final centerP = _project(c.centerAzimuth, c.centerAltitude, size);
+      if (centerP != null &&
+          centerP.dx >= 0 &&
+          centerP.dx <= size.width &&
+          centerP.dy >= 0 &&
+          centerP.dy <= size.height) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: "✨ ${c.name}",
+            style: const TextStyle(
+              color: Color(0xFFBAE6FD),
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+
+        final pillRect = Rect.fromCenter(
+          center: Offset(centerP.dx, centerP.dy - 12),
+          width: tp.width + 12,
+          height: tp.height + 6,
+        );
+
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(pillRect, const Radius.circular(6)),
+          Paint()..color = const Color(0xCC0F172A),
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(pillRect, const Radius.circular(6)),
+          Paint()
+            ..color = const Color(0x6638BDF8)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.8,
+        );
+        tp.paint(canvas, Offset(pillRect.left + 6, pillRect.top + 3));
+      }
+    }
   }
 
   void _drawMilkyWayArch(Canvas canvas, Size size, List<TrajectoryPointData> points) {
