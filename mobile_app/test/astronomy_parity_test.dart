@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/engine/engine_ffi.dart';
-import 'package:mobile_app/models/ephemeris_models.dart';
 import 'package:mobile_app/models/field_kit_tools.dart';
 import 'package:mobile_app/models/meteor_shower.dart';
 

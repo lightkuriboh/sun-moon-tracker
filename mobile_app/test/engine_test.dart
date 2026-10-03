@@ -241,10 +241,13 @@ void main() {
         expect(phaseFallback.phaseType, equals(phaseNative.phaseType));
         expect(phaseFallback.illuminationFraction, closeTo(phaseNative.illuminationFraction, 0.05));
         expect(solarFallback.solarNoon, equals(solarNative.solarNoon));
+        expect(lunarNative.moonrise, isNotEmpty);
+        expect(lunarFallback.moonrise, isNotEmpty);
       } else {
         expect(sunFallback.azimuth, inInclusiveRange(0.0, 360.0));
         expect(moonFallback.azimuth, inInclusiveRange(0.0, 360.0));
         expect(phaseFallback.illuminationFraction, inInclusiveRange(0.0, 1.0));
+        expect(lunarFallback.moonrise, isNotEmpty);
       }
     });
   });

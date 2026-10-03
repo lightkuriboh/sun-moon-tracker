@@ -34,18 +34,30 @@
             </div>
         </div>
 
-        <!-- Navigation Tabs -->
-        <nav class="nav-tabs" aria-label="Views">
-            <button class="nav-tab-btn active" data-tab="tab-ar" id="tab-btn-ar">
-                <span>📷</span> AR Sky View
-            </button>
-            <button class="nav-tab-btn" data-tab="tab-ephem" id="tab-btn-ephem">
-                <span>📊</span> Ephemeris Times
-            </button>
-            <button class="nav-tab-btn" data-tab="tab-dial" id="tab-btn-dial">
-                <span>🧭</span> 360° Solar Dial
-            </button>
-        </nav>
+        <!-- Navigation Tabs & Header Controls -->
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+            <nav class="nav-tabs" aria-label="Views">
+                <button class="nav-tab-btn active" data-tab="tab-ar" id="tab-btn-ar">
+                    <span>📷</span> <span data-i18n="navArSky">AR Sky View</span>
+                </button>
+                <button class="nav-tab-btn" data-tab="tab-ephem" id="tab-btn-ephem">
+                    <span>📊</span> <span data-i18n="navEphemeris">Ephemeris Times</span>
+                </button>
+                <button class="nav-tab-btn" data-tab="tab-dial" id="tab-btn-dial">
+                    <span>🧭</span> <span data-i18n="nav3dCompass">360° Solar Dial</span>
+                </button>
+                <button class="nav-tab-btn" data-tab="tab-fieldkit" id="tab-btn-fieldkit">
+                    <span>🧰</span> <span data-i18n="navFieldKit">Field Kit</span>
+                </button>
+            </nav>
+            <select id="language-select" class="btn-pill" aria-label="Language Selector" style="background: rgba(15, 23, 42, 0.85); font-size: 0.8rem; padding: 6px 10px;">
+                <option value="en">English (US)</option>
+                <option value="zh-TW">繁體中文</option>
+                <option value="zh-CN">简体中文</option>
+                <option value="vi">Tiếng Việt</option>
+                <option value="ja">日本語</option>
+            </select>
+        </div>
     </header>
 
     <!-- Top Control Bar (Date & Location) -->
@@ -266,6 +278,216 @@
                 <div class="legend-item"><div class="legend-color" style="background: var(--lunar-cyan);"></div> Moon Arc</div>
                 <div class="legend-item"><div class="legend-color" style="background: #f43f5e;"></div> North Reference</div>
             </div>
+        </div>
+    </section>
+
+    <!-- MAIN VIEWPORT 4: Field Kit & Photographer Tools Tab -->
+    <section id="tab-fieldkit" class="view-tab-content">
+        <div class="fieldkit-grid">
+            <!-- 1. Field of View (FOV) Calculator -->
+            <article class="ephem-card">
+                <div class="card-header">
+                    <h2 class="card-title golden" data-i18n="fovCalcTitle">📐 Field of View Calculator</h2>
+                    <span class="brand-subtitle">Sensor & Focal Length</span>
+                </div>
+                <div class="fk-form-row">
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-fov-sensor">Sensor Size</label>
+                        <select id="fk-fov-sensor" class="fk-select"></select>
+                    </div>
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-fov-fl">Focal Length (mm)</label>
+                        <input type="number" id="fk-fov-fl" class="fk-input" value="24" min="1" max="1200" step="1">
+                    </div>
+                </div>
+                <div class="card-metrics">
+                    <div class="metric-item">
+                        <span class="metric-label">Horizontal FOV</span>
+                        <span class="metric-value" id="val-fk-hfov">--°</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Vertical FOV</span>
+                        <span class="metric-value" id="val-fk-vfov">--°</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Diagonal FOV</span>
+                        <span class="metric-value" id="val-fk-dfov">--°</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2. Focus Stacking & Hyperfocal Distance -->
+            <article class="ephem-card">
+                <div class="card-header">
+                    <h2 class="card-title solar" data-i18n="focusStackCalcTitle">🔍 Focus Stacking & Hyperfocal</h2>
+                    <span class="brand-subtitle">Depth of Field Range</span>
+                </div>
+                <div class="fk-form-row">
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-fs-fl">Focal Length (mm)</label>
+                        <input type="number" id="fk-fs-fl" class="fk-input" value="35" min="1" max="1200">
+                    </div>
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-fs-ap">Aperture f/</label>
+                        <input type="number" id="fk-fs-ap" class="fk-input" value="8" min="0.7" max="64" step="0.1">
+                    </div>
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-fs-near">Subject Near (m)</label>
+                        <input type="number" id="fk-fs-near" class="fk-input" value="1.5" min="0.1" step="0.1">
+                    </div>
+                </div>
+                <div class="card-metrics">
+                    <div class="metric-item">
+                        <span class="metric-label">Hyperfocal Distance</span>
+                        <span class="metric-value" id="val-fk-hfd">-- m</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Recommended Shots</span>
+                        <span class="metric-value" id="val-fk-fs-shots">-- shots</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Far Focus Limit</span>
+                        <span class="metric-value" id="val-fk-fs-far">-- m</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3. Night Sky Exposure (NPF & 500 Rule) -->
+            <article class="ephem-card">
+                <div class="card-header">
+                    <h2 class="card-title lunar" data-i18n="nightExposureCalcTitle">🌌 Night Sky Exposure Calculator</h2>
+                    <span class="brand-subtitle">Pinpoint Star Sharpness</span>
+                </div>
+                <div class="fk-form-row">
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-ne-fl">Focal Length (mm)</label>
+                        <input type="number" id="fk-ne-fl" class="fk-input" value="14" min="1">
+                    </div>
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-ne-ap">Aperture f/</label>
+                        <input type="number" id="fk-ne-ap" class="fk-input" value="2.8" min="0.7" step="0.1">
+                    </div>
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-ne-pitch">Pixel Pitch (µm)</label>
+                        <input type="number" id="fk-ne-pitch" class="fk-input" value="4.2" min="1" step="0.1">
+                    </div>
+                </div>
+                <div class="card-metrics">
+                    <div class="metric-item">
+                        <span class="metric-label">NPF Rule Max Shutter</span>
+                        <span class="metric-value" id="val-fk-ne-npf" style="color: var(--lunar-cyan);">--s</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">500 Rule Classic</span>
+                        <span class="metric-value" id="val-fk-ne-500">--s</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Recommended ISO</span>
+                        <span class="metric-value" id="val-fk-ne-iso">--</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4. ND Filter Calculator -->
+            <article class="ephem-card">
+                <div class="card-header">
+                    <h2 class="card-title" data-i18n="ndFilterCalcTitle">🔆 Neutral Density (ND) Filter</h2>
+                    <span class="brand-subtitle">Long Exposure Time</span>
+                </div>
+                <div class="fk-form-row">
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-nd-base">Base Shutter (seconds)</label>
+                        <input type="number" id="fk-nd-base" class="fk-input" value="0.008" min="0.0001" step="0.001">
+                    </div>
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-nd-stops">Filter Density</label>
+                        <select id="fk-nd-stops" class="fk-select">
+                            <option value="3">ND8 (3 stops)</option>
+                            <option value="6">ND64 (6 stops)</option>
+                            <option value="10" selected>ND1000 (10 stops - 1000x)</option>
+                            <option value="15">ND32000 (15 stops)</option>
+                            <option value="16">ND64000 (16 stops)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="card-metrics">
+                    <div class="metric-item">
+                        <span class="metric-label">Adjusted Shutter</span>
+                        <span class="metric-value" id="val-fk-nd-result" style="color: var(--solar-gold);">--</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Bulb Mode Required?</span>
+                        <span class="metric-value" id="val-fk-nd-bulb">No</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5. Apparent Celestial Size Calculator -->
+            <article class="ephem-card">
+                <div class="card-header">
+                    <h2 class="card-title lunar" data-i18n="apparentSizeCalcTitle">🌙 Moon / Sun Apparent Size</h2>
+                    <span class="brand-subtitle">Sensor Frame Coverage</span>
+                </div>
+                <div class="fk-form-row">
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-moon-fl">Telephoto Focal Length (mm)</label>
+                        <input type="number" id="fk-moon-fl" class="fk-input" value="400" min="10" max="3000">
+                    </div>
+                </div>
+                <div class="card-metrics">
+                    <div class="metric-item">
+                        <span class="metric-label">Disk Diameter on Sensor</span>
+                        <span class="metric-value" id="val-fk-moon-size">-- mm</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Frame Vertical Coverage</span>
+                        <span class="metric-value" id="val-fk-moon-percent">--%</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Focal Length for 50% Frame</span>
+                        <span class="metric-value" id="val-fk-moon-req">-- mm</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 6. Distance & Compass Bearing (Haversine) -->
+            <article class="ephem-card">
+                <div class="card-header">
+                    <h2 class="card-title" data-i18n="distanceBearingCalcTitle">🧭 Distance & Bearing Calculator</h2>
+                    <span class="brand-subtitle">Geodesic Line of Sight</span>
+                </div>
+                <div class="fk-form-row">
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-db-lat2">Target Latitude (°)</label>
+                        <input type="number" id="fk-db-lat2" class="fk-input" value="21.033" step="0.001">
+                    </div>
+                    <div class="fk-input-group">
+                        <label class="fk-label" for="fk-db-lon2">Target Longitude (°)</label>
+                        <input type="number" id="fk-db-lon2" class="fk-input" value="105.845" step="0.001">
+                    </div>
+                </div>
+                <div class="card-metrics">
+                    <div class="metric-item">
+                        <span class="metric-label">Geodesic Distance</span>
+                        <span class="metric-value" id="val-fk-db-dist">-- km</span>
+                    </div>
+                    <div class="metric-item">
+                        <span class="metric-label">Compass Bearing</span>
+                        <span class="metric-value" id="val-fk-db-bearing">--°</span>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 7. Active Meteor Showers Radar -->
+            <article class="ephem-card" style="grid-column: 1 / -1;">
+                <div class="card-header">
+                    <h2 class="card-title lunar">☄️ Annual Meteor Showers Status</h2>
+                    <span class="brand-subtitle">IMO Meteor Radar</span>
+                </div>
+                <div id="meteor-shower-list" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-top: 6px;">
+                    <!-- Populated dynamically by app.js -->
+                </div>
+            </article>
         </div>
     </section>
 

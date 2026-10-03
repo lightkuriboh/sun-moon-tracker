@@ -4,6 +4,10 @@
 
 import { AstronomyEngine } from '../engine/astronomy.js';
 import { ARView } from '../ar/ar_view.js';
+import { I18n } from './i18n.js';
+import { FeatureGate } from './feature_gate.js';
+import { FieldKitMath, SensorPresets } from './field_kit.js';
+import { MeteorShowerEngine } from '../engine/meteor_shower.js';
 
 export class App {
     constructor() {
@@ -45,8 +49,10 @@ export class App {
         this.sunTrajectory = [];
         this.moonTrajectory = [];
 
-        // Modules
+        // Modules & Services
         this.arView = null;
+        this.i18n = new I18n();
+        this.featureGate = new FeatureGate();
 
         // Dial Canvas
         this.dialCanvas = document.getElementById('solar-dial-canvas');
@@ -56,7 +62,12 @@ export class App {
     async init() {
         this.arView = new ARView('ar-canvas', 'camera-video');
 
+        await this.i18n.init();
+        this.i18n.applyTranslations(document);
+        await this.featureGate.init();
+
         this.initDOM();
+        this.initFieldKit();
         this.bindEvents();
         this.registerServiceWorker();
 
@@ -263,7 +274,18 @@ export class App {
             });
         }
 
-        // View Tabs (AR Camera View vs Ephemeris Cards vs 2D Celestial Dial)
+        // Language Selector
+        const langSelect = document.getElementById('language-select');
+        if (langSelect) {
+            langSelect.value = this.i18n.locale;
+            langSelect.addEventListener('change', async (e) => {
+                await this.i18n.setLocale(e.target.value);
+                this.updateFieldKitCalculations();
+                this.renderMeteorShowers();
+            });
+        }
+
+        // View Tabs (AR Camera View vs Ephemeris Cards vs 2D Celestial Dial vs Field Kit)
         const tabBtns = document.querySelectorAll('.nav-tab-btn');
         tabBtns.forEach(btn => {
             btn.addEventListener('click', () => {
@@ -274,6 +296,9 @@ export class App {
                 document.getElementById(targetId)?.classList.add('active');
                 if (targetId === 'tab-dial') {
                     this.drawSolarDial();
+                } else if (targetId === 'tab-fieldkit') {
+                    this.updateFieldKitCalculations();
+                    this.renderMeteorShowers();
                 }
             });
         });
@@ -398,6 +423,8 @@ export class App {
         // Update UI summary cards
         this.renderEphemerisCards();
         this.drawSolarDial();
+        this.renderMeteorShowers();
+        this.updateFieldKitCalculations();
     }
 
     updateTimeScrubber(minuteOfDay, userInitiated = true) {
@@ -710,6 +737,181 @@ export class App {
             ctx.lineWidth = 1.5;
             ctx.stroke();
         }
+    }
+
+    initFieldKit() {
+        const sensorSelect = document.getElementById('fk-fov-sensor');
+        if (sensorSelect) {
+            sensorSelect.innerHTML = '';
+            SensorPresets.forEach((s, idx) => {
+                const opt = document.createElement('option');
+                opt.value = idx;
+                opt.textContent = `${s.name} (${s.width}×${s.height}mm)`;
+                if (idx === 0) opt.selected = true;
+                sensorSelect.appendChild(opt);
+            });
+        }
+
+        // Add event listeners on all Field Kit inputs
+        const fkIds = [
+            'fk-fov-sensor', 'fk-fov-fl',
+            'fk-fs-fl', 'fk-fs-ap', 'fk-fs-near',
+            'fk-ne-fl', 'fk-ne-ap', 'fk-ne-pitch',
+            'fk-nd-base', 'fk-nd-stops',
+            'fk-moon-fl',
+            'fk-db-lat2', 'fk-db-lon2'
+        ];
+        fkIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.addEventListener('input', () => this.updateFieldKitCalculations());
+                el.addEventListener('change', () => this.updateFieldKitCalculations());
+            }
+        });
+
+        this.updateFieldKitCalculations();
+    }
+
+    updateFieldKitCalculations() {
+        // 1. FOV
+        const sensorIdx = parseInt(document.getElementById('fk-fov-sensor')?.value || '0', 10);
+        const sensor = SensorPresets[sensorIdx] || SensorPresets[0];
+        const fovFl = parseFloat(document.getElementById('fk-fov-fl')?.value || '24');
+        if (sensor && fovFl > 0) {
+            const fov = FieldKitMath.calculateFOV(sensor.width, sensor.height, fovFl);
+            const elH = document.getElementById('val-fk-hfov');
+            const elV = document.getElementById('val-fk-vfov');
+            const elD = document.getElementById('val-fk-dfov');
+            if (elH) elH.textContent = `${fov.hFov.toFixed(1)}°`;
+            if (elV) elV.textContent = `${fov.vFov.toFixed(1)}°`;
+            if (elD) elD.textContent = `${fov.dFov.toFixed(1)}°`;
+        }
+
+        // 2. Focus Stacking
+        const fsFl = parseFloat(document.getElementById('fk-fs-fl')?.value || '35');
+        const fsAp = parseFloat(document.getElementById('fk-fs-ap')?.value || '8');
+        const fsNear = parseFloat(document.getElementById('fk-fs-near')?.value || '1.5');
+        if (fsFl > 0 && fsAp > 0 && fsNear > 0) {
+            const fs = FieldKitMath.calculateFocusStack(fsFl, fsAp, fsNear, Infinity);
+            const elHfd = document.getElementById('val-fk-hfd');
+            const elShots = document.getElementById('val-fk-fs-shots');
+            const elFar = document.getElementById('val-fk-fs-far');
+            if (elHfd) elHfd.textContent = `${fs.hfd.toFixed(2)} m`;
+            if (elShots) elShots.textContent = `${fs.recommendedShots} shot${fs.recommendedShots > 1 ? 's' : ''}`;
+            if (elFar) elFar.textContent = (fs.farFocus === Infinity) ? '∞ (Infinity)' : `${fs.farFocus.toFixed(2)} m`;
+        }
+
+        // 3. Night Exposure
+        const neFl = parseFloat(document.getElementById('fk-ne-fl')?.value || '14');
+        const neAp = parseFloat(document.getElementById('fk-ne-ap')?.value || '2.8');
+        const nePitch = parseFloat(document.getElementById('fk-ne-pitch')?.value || '4.2');
+        if (neFl > 0 && neAp > 0) {
+            const ne = FieldKitMath.calculateNightExposure(neFl, neAp, nePitch);
+            const elNpf = document.getElementById('val-fk-ne-npf');
+            const el500 = document.getElementById('val-fk-ne-500');
+            const elIso = document.getElementById('val-fk-ne-iso');
+            if (elNpf) elNpf.textContent = ne.shutterSpeedStr;
+            if (el500) el500.textContent = `${ne.rule500.toFixed(1)}s`;
+            if (elIso) elIso.textContent = `ISO ${ne.recommendedISO}`;
+        }
+
+        // 4. ND Filter
+        const ndBase = parseFloat(document.getElementById('fk-nd-base')?.value || '0.008');
+        const ndStops = parseFloat(document.getElementById('fk-nd-stops')?.value || '10');
+        if (ndBase > 0) {
+            const nd = FieldKitMath.calculateNdFilter(ndBase, ndStops);
+            const elRes = document.getElementById('val-fk-nd-result');
+            const elBulb = document.getElementById('val-fk-nd-bulb');
+            if (elRes) elRes.textContent = nd.formatted;
+            if (elBulb) elBulb.textContent = nd.bulbRequired ? '⚠️ Yes (Bulb mode)' : 'No (Normal shutter)';
+        }
+
+        // 5. Apparent Size
+        const moonFl = parseFloat(document.getElementById('fk-moon-fl')?.value || '400');
+        if (moonFl > 0) {
+            const app = FieldKitMath.calculateApparentSize(moonFl, 24.0, 0.53);
+            const elSize = document.getElementById('val-fk-moon-size');
+            const elPct = document.getElementById('val-fk-moon-percent');
+            const elReq = document.getElementById('val-fk-moon-req');
+            if (elSize) elSize.textContent = `${app.sizeMm.toFixed(2)} mm`;
+            if (elPct) elPct.textContent = `${app.percent.toFixed(1)}% frame height`;
+            if (elReq) elReq.textContent = `${Math.round(app.reqFocalFor50Percent)} mm`;
+        }
+
+        // 6. Distance & Bearing
+        const lat2 = parseFloat(document.getElementById('fk-db-lat2')?.value || '21.033');
+        const lon2 = parseFloat(document.getElementById('fk-db-lon2')?.value || '105.845');
+        if (!isNaN(lat2) && !isNaN(lon2)) {
+            const db = FieldKitMath.calculateDistanceBearing(this.location.lat, this.location.lon, lat2, lon2);
+            const elDist = document.getElementById('val-fk-db-dist');
+            const elBear = document.getElementById('val-fk-db-bearing');
+            if (elDist) elDist.textContent = `${db.distKm.toFixed(2)} km (${db.distMiles.toFixed(2)} mi)`;
+            if (elBear) elBear.textContent = `${db.bearingDeg.toFixed(1)}° (${db.cardinal})`;
+        }
+    }
+
+    renderMeteorShowers() {
+        const container = document.getElementById('meteor-shower-list');
+        if (!container) return;
+
+        const h = Math.floor(this.currentMinuteOfDay / 60);
+        const m = this.currentMinuteOfDay % 60;
+        const illumFraction = this.moonPhase ? (this.moonPhase.fraction || 0.0) : 0.0;
+
+        const showers = MeteorShowerEngine.calculateAll(
+            this.selectedDate,
+            h,
+            m,
+            this.location.utcOffset,
+            this.location.lat,
+            this.location.lon,
+            illumFraction
+        );
+
+        container.innerHTML = '';
+        showers.forEach(s => {
+            const card = document.createElement('div');
+            card.style.background = s.isPeakToday
+                ? 'rgba(245, 158, 11, 0.15)'
+                : (s.isCurrentlyActive ? 'rgba(56, 189, 248, 0.08)' : 'rgba(255, 255, 255, 0.03)');
+            card.style.border = s.isPeakToday
+                ? '1px solid rgba(245, 158, 11, 0.5)'
+                : (s.isCurrentlyActive ? '1px solid rgba(56, 189, 248, 0.3)' : '1px solid var(--border-glass)');
+            card.style.borderRadius = 'var(--radius-md)';
+            card.style.padding = '12px 14px';
+            card.style.display = 'flex';
+            card.style.flexDirection = 'column';
+            card.style.gap = '6px';
+
+            const statusBadge = s.isPeakToday
+                ? '<span style="background: #f59e0b; color: #000; font-weight: 700; font-size: 0.68rem; padding: 2px 6px; border-radius: 4px;">🔥 PEAK TONIGHT</span>'
+                : (s.isCurrentlyActive
+                    ? '<span style="background: rgba(56, 189, 248, 0.3); color: #38bdf8; font-weight: 700; font-size: 0.68rem; padding: 2px 6px; border-radius: 4px;">✨ ACTIVE</span>'
+                    : '<span style="color: var(--text-muted); font-size: 0.68rem;">Inactive</span>');
+
+            const horizonBadge = s.isRadiantAboveHorizon
+                ? '<span style="color: #4ade80;">Above Horizon</span>'
+                : '<span style="color: var(--text-muted);">Below Horizon</span>';
+
+            card.innerHTML = `
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div style="font-weight: 700; font-size: 0.9rem;">${s.info.name}</div>
+                    ${statusBadge}
+                </div>
+                <div style="font-size: 0.75rem; color: var(--text-secondary);">
+                    Peak: ${s.info.peakMonth}/${s.info.peakDay} • Peak ZHR: ${s.info.peakZhr}/hr
+                </div>
+                <div style="font-size: 0.75rem; font-family: var(--font-mono); color: var(--text-muted); display: flex; justify-content: space-between;">
+                    <span>Radiant: Az ${s.radiantAzimuth.toFixed(0)}° Alt ${s.radiantAltitude.toFixed(0)}°</span>
+                    <span>${horizonBadge}</span>
+                </div>
+                ${s.isCurrentlyActive ? `
+                <div style="font-size: 0.78rem; font-weight: 600; color: ${s.isPeakToday ? 'var(--solar-gold)' : 'var(--lunar-cyan)'}; margin-top: 2px;">
+                    Est. Rate: ~${Math.round(s.estimatedVisibleRate)} meteors/hr
+                </div>` : ''}
+            `;
+            container.appendChild(card);
+        });
     }
 
     registerServiceWorker() {

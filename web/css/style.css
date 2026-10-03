@@ -691,6 +691,60 @@ input[type="range"]::-webkit-slider-thumb:hover {
     border-radius: 50%;
 }
 
+/* Field Kit Tools Grid & Controls */
+.fieldkit-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+}
+
+.fk-form-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.fk-input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.fk-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.fk-input, .fk-select {
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    padding: 7px 10px;
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    width: 100%;
+    transition: border-color 0.2s;
+}
+
+.fk-input:focus, .fk-select:focus {
+    outline: none;
+    border-color: var(--lunar-cyan);
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.3);
+}
+
+.fk-result-badge {
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    margin-top: 8px;
+    font-size: 0.82rem;
+    color: #e0f2fe;
+}
+
 /* Tabs Toggle Content Visibility */
 .view-tab-content {
     display: none;

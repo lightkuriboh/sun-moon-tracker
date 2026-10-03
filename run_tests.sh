@@ -32,7 +32,11 @@ echo ""
 echo "[2/3] Running Web PWA JavaScript Engine & AR Projection Unit Tests..."
 cd "${SCRIPT_DIR}/web"
 node tests/test_astronomy.js
-echo "✓ Web Astronomical Engine & AR Projection verified successfully!"
+node tests/test_field_kit.js
+node tests/test_feature_gate.js
+node tests/test_i18n.js
+node tests/test_meteor_shower.js
+echo "✓ Web PWA test suites (astronomy, field kit, feature gate, i18n, meteor shower) verified successfully!"
 
 # 3. Test Flutter Mobile App
 echo ""
