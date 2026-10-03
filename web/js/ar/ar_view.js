@@ -26,6 +26,26 @@ export class ARView {
         this.smoothingFactor = 0.18;
         this._compassInitialized = false; // snap on first valid compass reading
 
+        // 3-Stage Multi-Stage Adaptive Smoothing Filter (Section 1.2)
+        this.deadbandMin = 0.08;
+        this.deadbandMax = 0.30;
+        this.spikeRejectThreshold = 30.0;
+        this.alphaMin = 0.06;
+        this.alphaMax = 0.25;
+        this.velocityLow = 2.0;
+        this.velocityHigh = 15.0;
+        this.overshootDamp = 0.5;
+
+        this._prevRawHeading = 180;
+        this._prevRawPitch = 10;
+        this._prevRawRoll = 0;
+        this._prevVelocityH = 0;
+        this._prevVelocityP = 0;
+        this._prevVelocityR = 0;
+        this._recentSpeedH = 0;
+        this._lastSmoothTime = (typeof performance !== 'undefined') ? performance.now() : Date.now();
+        this.compassUnavailable = false; // Section 1.1-D1
+
         // Camera Field of View (horizontal degrees)
         this.fovH = 65.0; // Typical mobile wide lens
         this.calibrationOffset = 0.0; // Manual compass offset adjustment
@@ -186,11 +206,8 @@ export class ARView {
             compassHeading = 360 - e.alpha; // convert to clockwise azimuth
         } else {
             // Standard (non-absolute) deviceorientation: alpha is relative to an
-            // ARBITRARY reference set when the sensor first activates.  It is NOT
-            // North-referenced, so "360 - alpha" produces a meaningless compass
-            // heading that jumps around as the device is moved.
-            // We skip updating heading here; the overlay keeps whatever heading
-            // was last set by a valid absolute source or by manual drag.
+            // ARBITRARY reference set when the sensor first activates.
+            this.compassUnavailable = true;
             console.warn(
                 'ARView: deviceorientation is not absolute — heading cannot be '
                 + 'determined. Try deviceorientationabsolute or iOS webkitCompassHeading.'
@@ -198,6 +215,7 @@ export class ARView {
         }
 
         if (compassHeading !== null) {
+            this.compassUnavailable = false;
             // Apply manual calibration offset
             compassHeading = (compassHeading + this.calibrationOffset + 360) % 360;
 
@@ -206,6 +224,7 @@ export class ARView {
                 // doesn't lerp in from the 180° default over several frames.
                 this.heading = compassHeading;
                 this.targetHeading = compassHeading;
+                this._prevRawHeading = compassHeading;
                 this._compassInitialized = true;
             } else {
                 this.targetHeading = compassHeading;
@@ -235,14 +254,80 @@ export class ARView {
     updateOrientationSmoothly() {
         if (!this.gyroAvailable) return;
 
-        // Angle unwrapping for heading to avoid spinning 359 -> 0
-        let dHeading = this.targetHeading - this.heading;
-        while (dHeading > 180) dHeading -= 360;
-        while (dHeading < -180) dHeading += 360;
+        const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
+        const dt = Math.max(0.005, (now - this._lastSmoothTime) / 1000.0);
+        this._lastSmoothTime = now;
 
-        this.heading = (this.heading + dHeading * this.smoothingFactor + 360) % 360;
-        this.pitch += (this.targetPitch - this.pitch) * this.smoothingFactor;
-        this.roll += (this.targetRoll - this.roll) * this.smoothingFactor;
+        // Stage 1: Jitter Gate on target angles (spike reject & deadband)
+        let dRawH = this.targetHeading - this._prevRawHeading;
+        while (dRawH > 180) dRawH -= 360;
+        while (dRawH < -180) dRawH += 360;
+
+        let filteredTargetH = this.targetHeading;
+        if (Math.abs(dRawH) > this.spikeRejectThreshold) {
+            filteredTargetH = this._prevRawHeading;
+        }
+
+        let filteredTargetP = this.targetPitch;
+        if (Math.abs(this.targetPitch - this._prevRawPitch) > this.spikeRejectThreshold) {
+            filteredTargetP = this._prevRawPitch;
+        }
+
+        let filteredTargetR = this.targetRoll;
+        if (Math.abs(this.targetRoll - this._prevRawRoll) > this.spikeRejectThreshold) {
+            filteredTargetR = this._prevRawRoll;
+        }
+
+        const instantSpeedH = Math.abs(dRawH) / dt;
+        this._recentSpeedH = this._recentSpeedH * 0.8 + instantSpeedH * 0.2;
+        const speedNorm = Math.min(1.0, Math.max(0.0, this._recentSpeedH / 5.0));
+        const deadband = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNorm;
+
+        let dSmoothedH = filteredTargetH - this.heading;
+        while (dSmoothedH > 180) dSmoothedH -= 360;
+        while (dSmoothedH < -180) dSmoothedH += 360;
+
+        if (Math.abs(dSmoothedH) < deadband) {
+            filteredTargetH = this.heading;
+            dSmoothedH = 0;
+        }
+        if (Math.abs(filteredTargetP - this.pitch) < deadband) {
+            filteredTargetP = this.pitch;
+        }
+        if (Math.abs(filteredTargetR - this.roll) < deadband) {
+            filteredTargetR = this.roll;
+        }
+
+        this._prevRawHeading = filteredTargetH;
+        this._prevRawPitch = filteredTargetP;
+        this._prevRawRoll = filteredTargetR;
+
+        // Stage 2: Adaptive EMA
+        const t = Math.min(1.0, Math.max(0.0, (this._recentSpeedH - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
+        const alpha = this.alphaMin + (this.alphaMax - this.alphaMin) * t;
+
+        let velH = dSmoothedH * alpha;
+        let velP = (filteredTargetP - this.pitch) * alpha;
+        let velR = (filteredTargetR - this.roll) * alpha;
+
+        // Stage 3: Velocity Damping (overshoot prevention)
+        if (this._prevVelocityH !== 0 && (velH > 0) !== (this._prevVelocityH > 0)) {
+            velH *= this.overshootDamp;
+        }
+        if (this._prevVelocityP !== 0 && (velP > 0) !== (this._prevVelocityP > 0)) {
+            velP *= this.overshootDamp;
+        }
+        if (this._prevVelocityR !== 0 && (velR > 0) !== (this._prevVelocityR > 0)) {
+            velR *= this.overshootDamp;
+        }
+
+        this._prevVelocityH = velH;
+        this._prevVelocityP = velP;
+        this._prevVelocityR = velR;
+
+        this.heading = (this.heading + velH + 360) % 360;
+        this.pitch = Math.max(-85, Math.min(85, this.pitch + velP));
+        this.roll = Math.max(-90, Math.min(90, this.roll + velR));
     }
 
     /**
@@ -450,6 +535,12 @@ export class ARView {
         ctx.font = '600 13px monospace';
         ctx.textAlign = 'center';
         ctx.fillText(`${Math.round(this.heading)}°`, this.width / 2, tapeY + 28);
+
+        if (this.compassUnavailable) {
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
+            ctx.font = '600 11px system-ui, sans-serif';
+            ctx.fillText('⚠ Compass Uncalibrated / Drag to Aim', this.width / 2, tapeY + 44);
+        }
 
         ctx.restore();
     }

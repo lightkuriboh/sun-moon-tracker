@@ -1,0 +1,404 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
+import 'package:flutter_compass/flutter_compass.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+
+/// Represents a 3-axis smoothed orientation in degrees.
+class SmoothedOrientation {
+  final double heading; // 0.0 to 360.0
+  final double pitch; // -85.0 to +85.0 (AR elevation)
+  final double roll; // -90.0 to +90.0 (AR roll)
+  final double compass3dPitch; // 0.0 to 90.0 (Compass 3D view pitch)
+  final double compass3dRoll; // -60.0 to +60.0 (Compass 3D view roll)
+
+  const SmoothedOrientation({
+    required this.heading,
+    required this.pitch,
+    required this.roll,
+    this.compass3dPitch = 0.0,
+    this.compass3dRoll = 0.0,
+  });
+
+  @override
+  String toString() =>
+      'SmoothedOrientation(heading: ${heading.toStringAsFixed(1)}°, pitch: ${pitch.toStringAsFixed(1)}°, roll: ${roll.toStringAsFixed(1)}°)';
+}
+
+/// Multi-stage adaptive sensor smoothing filter to eliminate hand-shake jitter
+/// while maintaining responsive tracking during intentional sweeping.
+///
+/// Implements 3 stages:
+/// 1. Jitter Gate (adaptive deadband + spike rejection)
+/// 2. Adaptive EMA (dynamic alpha based on angular velocity)
+/// 3. Velocity Damping (overshoot prevention on direction changes)
+class SensorSmoother {
+  final double deadbandMin; // e.g. 0.08° during fast motion
+  final double deadbandMax; // e.g. 0.30° when stationary
+  final double spikeRejectThreshold; // e.g. 30.0° / frame
+  final double alphaMin; // e.g. 0.06 (heavy smoothing, ~0.5 Hz)
+  final double alphaMax; // e.g. 0.25 (fast tracking, ~2.0 Hz)
+  final double velocityLow; // e.g. 2.0 °/s
+  final double velocityHigh; // e.g. 15.0 °/s
+  final double overshootDamp; // e.g. 0.5
+
+  double _smoothedHeading = 0.0;
+  double _smoothedPitch = 0.0;
+  double _smoothedRoll = 0.0;
+  double _smoothedCompass3dPitch = 0.0;
+  double _smoothedCompass3dRoll = 0.0;
+
+  double _prevRawHeading = 0.0;
+  double _prevRawPitch = 0.0;
+  double _prevRawRoll = 0.0;
+
+  double _prevVelocityH = 0.0;
+  double _prevVelocityP = 0.0;
+  double _prevVelocityR = 0.0;
+
+  double _recentSpeedH = 0.0;
+
+  bool _initialized = false;
+
+  SensorSmoother({
+    this.deadbandMin = 0.08,
+    this.deadbandMax = 0.30,
+    this.spikeRejectThreshold = 30.0,
+    this.alphaMin = 0.06,
+    this.alphaMax = 0.25,
+    this.velocityLow = 2.0,
+    this.velocityHigh = 15.0,
+    this.overshootDamp = 0.5,
+  });
+
+  bool get isInitialized => _initialized;
+
+  /// Shortest angular difference from current to target in degrees [-180, 180].
+  static double shortestAngleDiff(double target, double current) {
+    double diff = (target - current) % 360.0;
+    if (diff > 180.0) diff -= 360.0;
+    if (diff < -180.0) diff += 360.0;
+    return diff;
+  }
+
+  void reset() {
+    _smoothedHeading = 0.0;
+    _smoothedPitch = 0.0;
+    _smoothedRoll = 0.0;
+    _smoothedCompass3dPitch = 0.0;
+    _smoothedCompass3dRoll = 0.0;
+    _prevRawHeading = 0.0;
+    _prevRawPitch = 0.0;
+    _prevRawRoll = 0.0;
+    _prevVelocityH = 0.0;
+    _prevVelocityP = 0.0;
+    _prevVelocityR = 0.0;
+    _recentSpeedH = 0.0;
+    _initialized = false;
+  }
+
+  /// Process raw inputs and return smoothed orientation.
+  SmoothedOrientation update({
+    required double rawHeading,
+    required double rawPitch,
+    required double rawRoll,
+    double rawCompass3dPitch = 0.0,
+    double rawCompass3dRoll = 0.0,
+    double dt = 0.02, // 20ms = 50 FPS default
+  }) {
+    if (dt <= 0) dt = 0.02;
+
+    if (!_initialized) {
+      _smoothedHeading = (rawHeading + 360.0) % 360.0;
+      _smoothedPitch = rawPitch.clamp(-85.0, 85.0);
+      _smoothedRoll = rawRoll.clamp(-90.0, 90.0);
+      _smoothedCompass3dPitch = rawCompass3dPitch.clamp(0.0, 90.0);
+      _smoothedCompass3dRoll = rawCompass3dRoll.clamp(-60.0, 60.0);
+
+      _prevRawHeading = rawHeading;
+      _prevRawPitch = rawPitch;
+      _prevRawRoll = rawRoll;
+      _initialized = true;
+
+      return SmoothedOrientation(
+        heading: _smoothedHeading,
+        pitch: _smoothedPitch,
+        roll: _smoothedRoll,
+        compass3dPitch: _smoothedCompass3dPitch,
+        compass3dRoll: _smoothedCompass3dRoll,
+      );
+    }
+
+    // -------------------------------------------------------------
+    // Stage 1: Jitter Gate (Pre-filter: Spike Rejection & Deadband)
+    // -------------------------------------------------------------
+    final dRawH = shortestAngleDiff(rawHeading, _prevRawHeading);
+    final dRawP = rawPitch - _prevRawPitch;
+    final dRawR = rawRoll - _prevRawRoll;
+
+    double filteredRawH = rawHeading;
+    if (dRawH.abs() > spikeRejectThreshold) {
+      filteredRawH = _prevRawHeading;
+    }
+
+    double filteredRawP = rawPitch;
+    if (dRawP.abs() > spikeRejectThreshold) {
+      filteredRawP = _prevRawPitch;
+    }
+
+    double filteredRawR = rawRoll;
+    if (dRawR.abs() > spikeRejectThreshold) {
+      filteredRawR = _prevRawRoll;
+    }
+
+    // Update recent speed estimate for adaptive deadband
+    final instantSpeedH = dRawH.abs() / dt;
+    _recentSpeedH = _recentSpeedH * 0.8 + instantSpeedH * 0.2;
+
+    final speedNorm = (_recentSpeedH / 5.0).clamp(0.0, 1.0);
+    final deadband = deadbandMax + (deadbandMin - deadbandMax) * speedNorm;
+
+    if (shortestAngleDiff(filteredRawH, _smoothedHeading).abs() < deadband) {
+      filteredRawH = _smoothedHeading;
+    }
+    if ((filteredRawP - _smoothedPitch).abs() < deadband) {
+      filteredRawP = _smoothedPitch;
+    }
+    if ((filteredRawR - _smoothedRoll).abs() < deadband) {
+      filteredRawR = _smoothedRoll;
+    }
+
+    _prevRawHeading = filteredRawH;
+    _prevRawPitch = filteredRawP;
+    _prevRawRoll = filteredRawR;
+
+    // -------------------------------------------------------------
+    // Stage 2: Adaptive EMA (Frequency-Dependent Smoothing)
+    // -------------------------------------------------------------
+    final t = ((_recentSpeedH - velocityLow) / (velocityHigh - velocityLow))
+        .clamp(0.0, 1.0);
+    final alpha = alphaMin + (alphaMax - alphaMin) * t;
+
+    final targetDiffH = shortestAngleDiff(filteredRawH, _smoothedHeading);
+    final targetDiffP = filteredRawP - _smoothedPitch;
+    final targetDiffR = filteredRawR - _smoothedRoll;
+
+    double velH = targetDiffH * alpha;
+    double velP = targetDiffP * alpha;
+    double velR = targetDiffR * alpha;
+
+    // -------------------------------------------------------------
+    // Stage 3: Velocity Damping (Overshoot Prevention)
+    // -------------------------------------------------------------
+    if (_prevVelocityH != 0 && (velH > 0) != (_prevVelocityH > 0)) {
+      velH *= overshootDamp;
+    }
+    if (_prevVelocityP != 0 && (velP > 0) != (_prevVelocityP > 0)) {
+      velP *= overshootDamp;
+    }
+    if (_prevVelocityR != 0 && (velR > 0) != (_prevVelocityR > 0)) {
+      velR *= overshootDamp;
+    }
+
+    _prevVelocityH = velH;
+    _prevVelocityP = velP;
+    _prevVelocityR = velR;
+
+    _smoothedHeading = (_smoothedHeading + velH + 360.0) % 360.0;
+    _smoothedPitch = (_smoothedPitch + velP).clamp(-85.0, 85.0);
+    _smoothedRoll = (_smoothedRoll + velR).clamp(-90.0, 90.0);
+
+    // Compass 3D smoothing
+    final dC3dPitch = rawCompass3dPitch - _smoothedCompass3dPitch;
+    final dC3dRoll = rawCompass3dRoll - _smoothedCompass3dRoll;
+    _smoothedCompass3dPitch =
+        (_smoothedCompass3dPitch + dC3dPitch * alpha).clamp(0.0, 90.0);
+    _smoothedCompass3dRoll =
+        (_smoothedCompass3dRoll + dC3dRoll * alpha).clamp(-60.0, 60.0);
+
+    return SmoothedOrientation(
+      heading: _smoothedHeading,
+      pitch: _smoothedPitch,
+      roll: _smoothedRoll,
+      compass3dPitch: _smoothedCompass3dPitch,
+      compass3dRoll: _smoothedCompass3dRoll,
+    );
+  }
+}
+
+/// Singleton service managing shared device compass & accelerometer streams.
+///
+/// Prevents redundant sensor streams across ARCameraView and Compass3DView,
+/// battery drain, and conflicting smoothing states.
+class SensorService {
+  static SensorService _instance = SensorService._internal();
+
+  factory SensorService() => _instance;
+
+  @visibleForTesting
+  static void setMockInstance(SensorService mock) {
+    _instance = mock;
+  }
+
+  @visibleForTesting
+  SensorService.forTesting({
+    Stream<CompassEvent>? compassStream,
+    Stream<AccelerometerEvent>? accelStream,
+  })  : _customCompassStream = compassStream,
+        _customAccelStream = accelStream {
+    _initDefaults();
+  }
+
+  SensorService._internal()
+      : _customCompassStream = null,
+        _customAccelStream = null {
+    _initDefaults();
+  }
+
+  void _initDefaults() {
+    _smoother = SensorSmoother();
+  }
+
+  final Stream<CompassEvent>? _customCompassStream;
+  final Stream<AccelerometerEvent>? _customAccelStream;
+
+  late SensorSmoother _smoother;
+
+  final ValueNotifier<double> heading = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> pitch = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> roll = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> compass3dPitch = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> compass3dRoll = ValueNotifier<double>(0.0);
+
+  final ValueNotifier<bool> isSensorActive = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> isAvailable = ValueNotifier<bool>(false);
+
+  StreamSubscription<CompassEvent>? _compassSub;
+  StreamSubscription<AccelerometerEvent>? _accelSub;
+  Timer? _smoothTimer;
+
+  int _listenerCount = 0;
+
+  double _rawTargetHeading = 0.0;
+  double _rawTargetPitch = 0.0;
+  double _rawTargetRoll = 0.0;
+  double _rawTargetC3dPitch = 0.0;
+  double _rawTargetC3dRoll = 0.0;
+
+  bool _hasHeadingSample = false;
+  bool _hasAccelSample = false;
+
+  int get subscriberCount => _listenerCount;
+
+  /// Start sensor subscriptions. Increment subscriber count.
+  void start() {
+    _listenerCount++;
+    if (_listenerCount == 1) {
+      _startStreams();
+    }
+  }
+
+  /// Stop sensor subscriptions when all subscribers release.
+  void stop() {
+    if (_listenerCount > 0) {
+      _listenerCount--;
+    }
+    if (_listenerCount == 0) {
+      _stopStreams();
+    }
+  }
+
+  /// Force stop regardless of subscriber count.
+  void forceStop() {
+    _listenerCount = 0;
+    _stopStreams();
+  }
+
+  void _startStreams() {
+    isSensorActive.value = true;
+    _smoother.reset();
+
+    final compassEvents = _customCompassStream ?? FlutterCompass.events;
+    if (compassEvents != null) {
+      _compassSub = compassEvents.listen(
+        (CompassEvent event) {
+          if (event.heading != null) {
+            _rawTargetHeading = (event.heading! + 360.0) % 360.0;
+            _hasHeadingSample = true;
+            isAvailable.value = true;
+          }
+        },
+        onError: (_) {
+          isAvailable.value = false;
+        },
+      );
+    }
+
+    final accelEvents = _customAccelStream ?? accelerometerEventStream();
+    _accelSub = accelEvents.listen((AccelerometerEvent event) {
+      final mag = math.sqrt(
+        event.x * event.x + event.y * event.y + event.z * event.z,
+      );
+      if (mag < 0.5) return; // Ignore free-fall
+
+      // AR Camera elevation pitch & roll (portrait camera view)
+      // At horizon upright (y ≈ 9.8, z ≈ 0): pitch = 0°
+      // Up to zenith (z ≈ -9.8, y ≈ 0): pitch = +90°
+      // Down to nadir (z ≈ +9.8, y ≈ 0): pitch = -90°
+      final arPitchDeg = math.atan2(-event.z, event.y) * 180.0 / math.pi;
+      final arRollDeg = math.atan2(event.x, event.y) * 180.0 / math.pi;
+
+      _rawTargetPitch = arPitchDeg.clamp(-85.0, 85.0);
+      _rawTargetRoll = arRollDeg.clamp(-90.0, 90.0);
+
+      // Compass 3D hemisphere pitch & roll:
+      // When phone lies flat face up: event.z ≈ 9.8, y ≈ 0 -> pitch = 0°
+      // When lifted upright: event.y ≈ 9.8, z ≈ 0 -> pitch = 90°
+      final c3dPitchDeg = math.atan2(event.y, event.z.abs()) * 180.0 / math.pi;
+      final c3dRollDeg = math.atan2(
+            event.x,
+            math.sqrt(event.y * event.y + event.z * event.z),
+          ) *
+          180.0 /
+          math.pi;
+
+      _rawTargetC3dPitch = c3dPitchDeg.clamp(0.0, 90.0);
+      _rawTargetC3dRoll = c3dRollDeg.clamp(-60.0, 60.0);
+
+      _hasAccelSample = true;
+      isAvailable.value = true;
+    });
+
+    // 50 FPS smoothing ticker (20ms)
+    _smoothTimer = Timer.periodic(const Duration(milliseconds: 20), (_) {
+      if (!_hasHeadingSample && !_hasAccelSample) return;
+
+      final smoothed = _smoother.update(
+        rawHeading: _rawTargetHeading,
+        rawPitch: _rawTargetPitch,
+        rawRoll: _rawTargetRoll,
+        rawCompass3dPitch: _rawTargetC3dPitch,
+        rawCompass3dRoll: _rawTargetC3dRoll,
+        dt: 0.02,
+      );
+
+      heading.value = smoothed.heading;
+      pitch.value = smoothed.pitch;
+      roll.value = smoothed.roll;
+      compass3dPitch.value = smoothed.compass3dPitch;
+      compass3dRoll.value = smoothed.compass3dRoll;
+    });
+  }
+
+  void _stopStreams() {
+    isSensorActive.value = false;
+    _compassSub?.cancel();
+    _compassSub = null;
+    _accelSub?.cancel();
+    _accelSub = null;
+    _smoothTimer?.cancel();
+    _smoothTimer = null;
+    _hasHeadingSample = false;
+    _hasAccelSample = false;
+  }
+}

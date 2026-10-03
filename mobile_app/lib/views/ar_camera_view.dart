@@ -2,9 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
-import 'package:flutter_compass/flutter_compass.dart';
-import 'package:sensors_plus/sensors_plus.dart';
 import '../models/ephemeris_models.dart';
+import '../services/sensor_service.dart';
 import 'compass_3d_view.dart';
 
 class ARCameraView extends StatefulWidget {
@@ -59,16 +58,6 @@ class _ARCameraViewState extends State<ARCameraView> {
   CameraController? _cameraController;
   bool _isCameraReady = false;
 
-  // Stream Subscriptions & Timers for cleanup and jitter prevention
-  StreamSubscription<CompassEvent>? _compassSub;
-  StreamSubscription<AccelerometerEvent>? _accelSub;
-  Timer? _smoothTimer;
-
-  // Target values from hardware sensors
-  double _targetHeading = 180.0;
-  double _targetPitch = 10.0;
-  double _targetRoll = 0.0;
-
   // Filtered values (smoothed via low-pass EMA filter)
   double _heading = 180.0; // 0 = N, 90 = E, 180 = S, 270 = W
   double _pitch = 10.0;    // 0 = horizon, 90 = zenith, -90 = nadir
@@ -77,10 +66,7 @@ class _ARCameraViewState extends State<ARCameraView> {
   bool _show3DCompass = true;
   bool _expand3DCompass = false;
 
-  // Track whether initial sensor readings have arrived so we snap immediately
-  // instead of lerping from the default values.
-  bool _headingInitialized = false;
-  bool _pitchRollInitialized = false;
+  VoidCallback? _sensorListener;
 
   @override
   void initState() {
@@ -119,86 +105,31 @@ class _ARCameraViewState extends State<ARCameraView> {
   }
 
   void _initSensors() {
-    // 1. Compass listener (updates target heading without raw setState jitter)
-    _compassSub = FlutterCompass.events?.listen((CompassEvent event) {
-      if (!_isDragging && event.heading != null && mounted) {
-        final raw = (event.heading! + 360.0) % 360.0;
-        _targetHeading = raw;
-        if (!_headingInitialized) {
-          _heading = raw;
-          _headingInitialized = true;
-        }
-      }
-    });
-
-    // 2. Accelerometer listener (stable elevation pitch & roll in portrait camera view)
-    _accelSub = accelerometerEventStream().listen((AccelerometerEvent event) {
+    final sensorService = SensorService();
+    sensorService.start();
+    _sensorListener = () {
       if (!_isDragging && mounted) {
-        final mag = math.sqrt(
-          event.x * event.x + event.y * event.y + event.z * event.z,
-        );
-        if (mag < 0.5) return; // Ignore free-fall / violent shock
-
-        // Portrait mode with screen toward user and camera lens on back pointing away:
-        // - At horizon upright: gravity reaction is on +Y axis (y ≈ 9.8, z ≈ 0) => pitch = 0°
-        // - Tilting up to zenith: gravity shifts to -Z axis (y ≈ 0, z ≈ -9.8) => pitch = +90°
-        // - Tilting down to nadir: gravity shifts to +Z axis (y ≈ 0, z ≈ +9.8) => pitch = -90°
-        final pitchDeg = math.atan2(-event.z, event.y) * 180.0 / math.pi;
-
-        // Roll: rotation around optical axis (event.x is lateral tilt)
-        final rollDeg = math.atan2(event.x, event.y) * 180.0 / math.pi;
-
-        final rawPitch = pitchDeg.clamp(-85.0, 85.0);
-        final rawRoll = rollDeg.clamp(-90.0, 90.0);
-
-        _targetPitch = rawPitch;
-        _targetRoll = rawRoll;
-
-        if (!_pitchRollInitialized) {
-          _pitch = rawPitch;
-          _roll = rawRoll;
-          _pitchRollInitialized = true;
-        }
+        setState(() {
+          _heading = sensorService.heading.value;
+          _pitch = sensorService.pitch.value;
+          _roll = sensorService.roll.value;
+        });
       }
-    });
-
-    // 3. 50 FPS Low-Pass Sensor Smoothing Ticker
-    // Decouples high-frequency sensor noise from the UI, completely eliminating jarring and vibrating
-    _smoothTimer = Timer.periodic(const Duration(milliseconds: 20), (_) {
-      if (_isDragging || !mounted) return;
-
-      // Shortest angular difference for heading (handles 0°/360° boundary smoothly)
-      double dHeading = (_targetHeading - _heading) % 360.0;
-      if (dHeading > 180.0) dHeading -= 360.0;
-      if (dHeading < -180.0) dHeading += 360.0;
-
-      final dPitch = _targetPitch - _pitch;
-      final dRoll = _targetRoll - _roll;
-
-      // Deadband: ignore micro-tremors below 0.05 degrees to avoid redundant paints
-      if (dHeading.abs() < 0.05 && dPitch.abs() < 0.05 && dRoll.abs() < 0.05) {
-        return;
-      }
-
-      // Exponential Moving Average (alpha 0.18 provides immediate responsiveness with buttery smoothness)
-      const double alpha = 0.18;
-      final newHeading = (_heading + dHeading * alpha + 360.0) % 360.0;
-      final newPitch = (_pitch + dPitch * alpha).clamp(-85.0, 85.0);
-      final newRoll = (_roll + dRoll * alpha).clamp(-90.0, 90.0);
-
-      setState(() {
-        _heading = newHeading;
-        _pitch = newPitch;
-        _roll = newRoll;
-      });
-    });
+    };
+    sensorService.heading.addListener(_sensorListener!);
+    sensorService.pitch.addListener(_sensorListener!);
+    sensorService.roll.addListener(_sensorListener!);
   }
 
   @override
   void dispose() {
-    _compassSub?.cancel();
-    _accelSub?.cancel();
-    _smoothTimer?.cancel();
+    if (_sensorListener != null) {
+      final sensorService = SensorService();
+      sensorService.heading.removeListener(_sensorListener!);
+      sensorService.pitch.removeListener(_sensorListener!);
+      sensorService.roll.removeListener(_sensorListener!);
+      sensorService.stop();
+    }
     _cameraController?.dispose();
     super.dispose();
   }
@@ -211,8 +142,6 @@ class _ARCameraViewState extends State<ARCameraView> {
         setState(() {
           _heading = (_heading - details.delta.dx * 0.25 + 360) % 360;
           _pitch = (_pitch + details.delta.dy * 0.25).clamp(-85.0, 85.0);
-          _targetHeading = _heading;
-          _targetPitch = _pitch;
         });
       },
       onPanEnd: (_) => _isDragging = false,
@@ -1185,6 +1114,10 @@ class AROverlayPainter extends CustomPainter {
         oldDelegate.roll != roll ||
         oldDelegate.showSun != showSun ||
         oldDelegate.showMoon != showMoon ||
+        oldDelegate.showMilkyWay != showMilkyWay ||
+        oldDelegate.showConstellations != showConstellations ||
+        oldDelegate.milkyWay != milkyWay ||
+        oldDelegate.constellations != constellations ||
         oldDelegate.currentMinuteOfDay != currentMinuteOfDay ||
         oldDelegate.currentTimeStr != currentTimeStr ||
         oldDelegate.sunPosition.azimuth != sunPosition.azimuth ||

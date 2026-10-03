@@ -1,9 +1,7 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter_compass/flutter_compass.dart';
-import 'package:sensors_plus/sensors_plus.dart';
 import '../models/ephemeris_models.dart';
+import '../services/sensor_service.dart';
 
 /// 3D Celestial Compass View.
 /// Displays an interactive 3D celestial sphere containing an inner horizontal compass disc.
@@ -43,16 +41,6 @@ class Compass3DView extends StatefulWidget {
 }
 
 class _Compass3DViewState extends State<Compass3DView> {
-  // Sensor stream subscriptions & smoothing timer
-  StreamSubscription<CompassEvent>? _compassSub;
-  StreamSubscription<AccelerometerEvent>? _accelSub;
-  Timer? _smoothTimer;
-
-  // Target values from hardware sensors
-  double _targetHeading = 0.0;
-  double _targetPitch = 0.0; // 0 = flat face up, 90 = upright
-  double _targetRoll = 0.0;
-
   // Filtered values (smoothed via low-pass EMA filter)
   double _heading = 0.0;
   double _pitch = 0.0;
@@ -60,8 +48,8 @@ class _Compass3DViewState extends State<Compass3DView> {
 
   bool _isDragging = false;
   bool _followSensors = true;
-  bool _headingInitialized = false;
-  bool _pitchInitialized = false;
+
+  VoidCallback? _sensorListener;
 
   @override
   void initState() {
@@ -70,78 +58,31 @@ class _Compass3DViewState extends State<Compass3DView> {
   }
 
   void _initSensors() {
-    // 1. Compass listener
-    _compassSub = FlutterCompass.events?.listen((CompassEvent event) {
-      if (_followSensors && !_isDragging && event.heading != null && mounted) {
-        final raw = (event.heading! + 360.0) % 360.0;
-        _targetHeading = raw;
-        if (!_headingInitialized) {
-          _heading = raw;
-          _headingInitialized = true;
-        }
-      }
-    });
-
-    // 2. Accelerometer listener (detects tilt from flat face up to upright)
-    _accelSub = accelerometerEventStream().listen((AccelerometerEvent event) {
+    final sensorService = SensorService();
+    sensorService.start();
+    _sensorListener = () {
       if (_followSensors && !_isDragging && mounted) {
-        final mag = math.sqrt(
-          event.x * event.x + event.y * event.y + event.z * event.z,
-        );
-        if (mag < 0.5) return;
-
-        // When phone lies flat face up on a table: event.z ≈ +9.8, x ≈ 0, y ≈ 0 -> pitch = 0°
-        // When lifted upright: event.y ≈ 9.8, z ≈ 0 -> pitch = 90°
-        final pitchDeg = math.atan2(event.y, event.z.abs()) * 180.0 / math.pi;
-        final rollDeg = math.atan2(event.x, math.sqrt(event.y * event.y + event.z * event.z)) * 180.0 / math.pi;
-
-        final rawPitch = pitchDeg.clamp(0.0, 90.0);
-        final rawRoll = rollDeg.clamp(-60.0, 60.0);
-
-        _targetPitch = rawPitch;
-        _targetRoll = rawRoll;
-
-        if (!_pitchInitialized) {
-          _pitch = rawPitch;
-          _roll = rawRoll;
-          _pitchInitialized = true;
-        }
+        setState(() {
+          _heading = sensorService.heading.value;
+          _pitch = sensorService.compass3dPitch.value;
+          _roll = sensorService.compass3dRoll.value;
+        });
       }
-    });
-
-    // 3. 50 FPS Low-Pass Sensor Smoothing Ticker
-    _smoothTimer = Timer.periodic(const Duration(milliseconds: 20), (_) {
-      if (!_followSensors || _isDragging || !mounted) return;
-
-      double dHeading = (_targetHeading - _heading) % 360.0;
-      if (dHeading > 180.0) dHeading -= 360.0;
-      if (dHeading < -180.0) dHeading += 360.0;
-
-      final dPitch = _targetPitch - _pitch;
-      final dRoll = _targetRoll - _roll;
-
-      if (dHeading.abs() < 0.05 && dPitch.abs() < 0.05 && dRoll.abs() < 0.05) {
-        return;
-      }
-
-      const double alpha = 0.20;
-      final newHeading = (_heading + dHeading * alpha + 360.0) % 360.0;
-      final newPitch = (_pitch + dPitch * alpha).clamp(0.0, 90.0);
-      final newRoll = (_roll + dRoll * alpha).clamp(-60.0, 60.0);
-
-      setState(() {
-        _heading = newHeading;
-        _pitch = newPitch;
-        _roll = newRoll;
-      });
-    });
+    };
+    sensorService.heading.addListener(_sensorListener!);
+    sensorService.compass3dPitch.addListener(_sensorListener!);
+    sensorService.compass3dRoll.addListener(_sensorListener!);
   }
 
   @override
   void dispose() {
-    _compassSub?.cancel();
-    _accelSub?.cancel();
-    _smoothTimer?.cancel();
+    if (_sensorListener != null) {
+      final sensorService = SensorService();
+      sensorService.heading.removeListener(_sensorListener!);
+      sensorService.compass3dPitch.removeListener(_sensorListener!);
+      sensorService.compass3dRoll.removeListener(_sensorListener!);
+      sensorService.stop();
+    }
     super.dispose();
   }
 
@@ -150,18 +91,12 @@ class _Compass3DViewState extends State<Compass3DView> {
       _followSensors = false;
       _pitch = 0.0;
       _roll = 0.0;
-      _targetPitch = 0.0;
-      _targetRoll = 0.0;
     });
   }
 
   void _toggleSensorFollow() {
     setState(() {
       _followSensors = !_followSensors;
-      if (_followSensors) {
-        _headingInitialized = false;
-        _pitchInitialized = false;
-      }
     });
   }
 
@@ -247,8 +182,6 @@ class _Compass3DViewState extends State<Compass3DView> {
                 setState(() {
                   _heading = (_heading - details.delta.dx * 0.4 + 360.0) % 360.0;
                   _pitch = (_pitch + details.delta.dy * 0.4).clamp(0.0, 90.0);
-                  _targetHeading = _heading;
-                  _targetPitch = _pitch;
                 });
               },
               onPanEnd: (_) {
