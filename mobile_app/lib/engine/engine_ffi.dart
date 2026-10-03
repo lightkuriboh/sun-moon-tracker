@@ -1,6 +1,7 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import '../models/ephemeris_models.dart';
 import '../models/constellations_catalog.dart';
 
@@ -152,6 +153,18 @@ class LandscapeEngineBridge {
             break;
           } catch (_) {}
         }
+      } else if (Platform.isLinux) {
+        final paths = [
+          'liblandscape_engine.so',
+          '../cpp_core/liblandscape_engine.so',
+          '../../cpp_core/liblandscape_engine.so',
+        ];
+        for (final p in paths) {
+          try {
+            _dylib = ffi.DynamicLibrary.open(p);
+            break;
+          } catch (_) {}
+        }
       }
 
       if (_dylib != null) {
@@ -165,6 +178,14 @@ class LandscapeEngineBridge {
     } catch (e) {
       _nativeAvailable = false;
     }
+  }
+
+  @visibleForTesting
+  static bool get isNativeAvailable => _nativeAvailable;
+
+  @visibleForTesting
+  static void setForceFallback(bool forceFallback) {
+    _nativeAvailable = !forceFallback && _dylib != null;
   }
 
   static String _formatTimePoint(CTimePoint tp) {
@@ -600,30 +621,58 @@ class LandscapeEngineBridge {
     final yg = r * math.cos(lateclRad) * math.sin(loneclRad);
     final zg = r * math.sin(lateclRad);
 
-    final eps = (23.439291 - 0.0130042 * (deltaD / 36525.0)) * math.pi / 180.0;
+    final eps = (23.4393 - 3.563e-7 * deltaD) * math.pi / 180.0;
     final xe = xg;
     final ye = yg * math.cos(eps) - zg * math.sin(eps);
     final ze = yg * math.sin(eps) + zg * math.cos(eps);
 
-    final alpha = math.atan2(ye, xe);
-    final delta = math.atan2(ze, math.sqrt(xe * xe + ye * ye));
+    final raDeg = (math.atan2(ye, xe) * 180.0 / math.pi + 360.0) % 360.0;
+    final decDeg = math.atan2(ze, math.sqrt(xe * xe + ye * ye)) * 180.0 / math.pi;
 
-    final gmst = (280.46061837 + 360.98564736629 * (jd - 2451545.0)) % 360.0;
-    final lst = (gmst + lon) * math.pi / 180.0;
-    final hourAngle = lst - alpha;
-    final phi = lat * math.pi / 180.0;
-    final sinAlt = math.sin(phi) * math.sin(delta) + math.cos(phi) * math.cos(delta) * math.cos(hourAngle);
-    final alt = math.asin(sinAlt.clamp(-1.0, 1.0)) * 180.0 / math.pi;
-    final y = -math.cos(delta) * math.sin(hourAngle);
-    final x = math.sin(delta) * math.cos(phi) - math.cos(delta) * math.sin(phi) * math.cos(hourAngle);
-    double az = (math.atan2(y, x) * 180.0 / math.pi) % 360.0;
-    if (az < 0) az += 360.0;
+    // Topocentric parallax correction matching C++ & JS
+    final tCent = (jd - 2451545.0) / 36525.0;
+    final gmst = (280.46061837 +
+            360.98564736629 * (jd - 2451545.0) +
+            0.000387933 * tCent * tCent -
+            (tCent * tCent * tCent) / 38710000.0) %
+        360.0;
+    final lstDeg = (gmst + lon + 360.0) % 360.0;
+    final hRad = (lstDeg - raDeg) * math.pi / 180.0;
+    final phiRad = lat * math.pi / 180.0;
+    final decRad = decDeg * math.pi / 180.0;
+
+    final mparDeg = math.asin(1.0 / r) * 180.0 / math.pi;
+    final gDeg = math.atan(math.tan(phiRad) / math.cos(hRad)) * 180.0 / math.pi;
+    final gRad = gDeg * math.pi / 180.0;
+    final topDecRad = decRad -
+        (mparDeg * math.sin(gRad - decRad) / math.sin(gRad)) * math.pi / 180.0;
+    final topRaRad = (raDeg * math.pi / 180.0) -
+        (mparDeg * math.cos(phiRad) * math.sin(hRad) / math.cos(decRad)) *
+            math.pi /
+            180.0;
+    final topHRad = (lstDeg * math.pi / 180.0) - topRaRad;
+
+    final sinAlt = math.sin(phiRad) * math.sin(topDecRad) +
+        math.cos(phiRad) * math.cos(topDecRad) * math.cos(topHRad);
+    final altRad = math.asin(sinAlt.clamp(-1.0, 1.0));
+    final altDeg = altRad * 180.0 / math.pi;
+
+    final yAz = -math.cos(topDecRad) * math.sin(topHRad);
+    final xAz = math.sin(topDecRad) * math.cos(phiRad) -
+        math.cos(topDecRad) * math.sin(phiRad) * math.cos(topHRad);
+    double azDeg = (math.atan2(yAz, xAz) * 180.0 / math.pi + 360.0) % 360.0;
+
+    // Atmospheric refraction
+    double visualAlt = altDeg;
+    if (altDeg > -1.0) {
+      visualAlt += (1.02 / math.tan((altDeg + 10.3 / (altDeg + 5.11)) * math.pi / 180.0)) / 60.0;
+    }
 
     return CelestialPosition(
-      azimuth: az,
-      altitude: alt,
+      azimuth: azDeg,
+      altitude: visualAlt,
       distance: r * 6378.137, // Earth radii to km (~384,400 km)
-      isAboveHorizon: alt > -0.583,
+      isAboveHorizon: visualAlt > -0.583,
     );
   }
 
@@ -659,9 +708,10 @@ class LandscapeEngineBridge {
 
     String formatHours(double hours) {
       if (hours.isNaN || hours.isInfinite) return "--:--";
-      final normH = (hours % 24.0 + 24.0) % 24.0;
-      final h = normH.floor();
-      final min = ((normH - h) * 60).round() % 60;
+      final totalMin = (hours * 60.0).round();
+      final normMin = (totalMin % (24 * 60) + (24 * 60)) % (24 * 60);
+      final h = normMin ~/ 60;
+      final min = normMin % 60;
       return '${h.toString().padLeft(2, '0')}:${min.toString().padLeft(2, '0')}';
     }
 
@@ -724,60 +774,103 @@ class LandscapeEngineBridge {
   static MoonPhaseData _dartMoonPhase(DateTime d, int h, int min, double utcOffset) {
     final jd = _julianDate(d, h, min, utcOffset);
     final daysSince = jd - 2451549.25972;
-    final cycle = (daysSince / 29.530588853) - (daysSince / 29.530588853).floor();
-    final illum = (1.0 - math.cos(cycle * 2 * math.pi)) / 2.0;
+    const synodicMonth = 29.530588853;
+    final cycle = (daysSince / synodicMonth) - (daysSince / synodicMonth).floor();
+    final illum = (1.0 - math.cos(cycle * 2.0 * math.pi)) / 2.0;
+
+    final daysToFull = (cycle < 0.5)
+        ? (0.5 - cycle) * synodicMonth
+        : (1.5 - cycle) * synodicMonth;
+    final daysToNew = (1.0 - cycle) * synodicMonth;
+
+    final phaseIndex = cycle * 8.0;
+    int phaseType = 0;
+    if (phaseIndex < 0.5 || phaseIndex >= 7.5) {
+      phaseType = 0;
+    } else if (phaseIndex < 1.5) {
+      phaseType = 1;
+    } else if (phaseIndex < 2.5) {
+      phaseType = 2;
+    } else if (phaseIndex < 3.5) {
+      phaseType = 3;
+    } else if (phaseIndex < 4.5) {
+      phaseType = 4;
+    } else if (phaseIndex < 5.5) {
+      phaseType = 5;
+    } else if (phaseIndex < 6.5) {
+      phaseType = 6;
+    } else {
+      phaseType = 7;
+    }
+
     return MoonPhaseData(
-      phaseType: (cycle * 8).floor() % 8,
-      name: _phaseName((cycle * 8).floor() % 8),
-      illuminationFraction: illum,
-      illuminationPercent: (illum * 100).round(),
-      ageDays: ((cycle * 29.53) * 10).round() / 10.0,
-      daysToFullMoon: 14.0,
-      daysToNewMoon: 28.0,
+      phaseType: phaseType,
+      name: _phaseName(phaseType),
+      illuminationFraction: illum.clamp(0.0, 1.0),
+      illuminationPercent: (illum.clamp(0.0, 1.0) * 100).round(),
+      ageDays: ((cycle * synodicMonth) * 10).round() / 10.0,
+      daysToFullMoon: (daysToFull * 10).round() / 10.0,
+      daysToNewMoon: (daysToNew * 10).round() / 10.0,
     );
   }
 
   static LunarTimesData _dartLunarTimes(DateTime d, double utcOffset, double lat, double lon) {
+    const samples = 48;
+    final alts = <double>[];
+    final hours = <double>[];
     double maxAlt = -999.0;
-    int maxMinute = 0;
-    String moonriseStr = "--:--";
-    String moonsetStr = "--:--";
-    bool anyAbove = false;
-    bool anyBelow = false;
+    double maxAltHour = 12.0;
 
-    double? prevAlt;
-    for (int m = 0; m <= 1440; m += 15) {
-      final h = m ~/ 60;
-      final min = m % 60;
-      final pos = _dartMoonPosition(d, h, min, utcOffset, lat, lon);
+    for (int i = 0; i <= samples; ++i) {
+      final hFraction = i * (24.0 / samples);
+      hours.add(hFraction);
+      final hInt = hFraction.floor();
+      final minInt = ((hFraction - hInt) * 60).round();
+      final pos = _dartMoonPosition(d, hInt, minInt, utcOffset, lat, lon);
+      alts.add(pos.altitude);
+
       if (pos.altitude > maxAlt) {
         maxAlt = pos.altitude;
-        maxMinute = m;
+        maxAltHour = hFraction;
       }
-      if (pos.altitude > 0) anyAbove = true;
-      if (pos.altitude < 0) anyBelow = true;
-
-      if (prevAlt != null) {
-        if (prevAlt <= 0 && pos.altitude > 0 && moonriseStr == "--:--") {
-          moonriseStr = '${h.toString().padLeft(2, '0')}:${min.toString().padLeft(2, '0')}';
-        } else if (prevAlt >= 0 && pos.altitude < 0 && moonsetStr == "--:--") {
-          moonsetStr = '${h.toString().padLeft(2, '0')}:${min.toString().padLeft(2, '0')}';
-        }
-      }
-      prevAlt = pos.altitude;
     }
 
-    final transitH = (maxMinute ~/ 60) % 24;
-    final transitMin = maxMinute % 60;
-    final transitStr = '${transitH.toString().padLeft(2, '0')}:${transitMin.toString().padLeft(2, '0')}';
+    const moonHorizon = -0.583;
+    double? riseHour;
+    double? setHour;
+
+    for (int i = 0; i < samples; ++i) {
+      final y1 = alts[i] - moonHorizon;
+      final y2 = alts[i + 1] - moonHorizon;
+
+      if (y1 * y2 <= 0.0 && (y2 - y1).abs() > 1e-6) {
+        final fraction = -y1 / (y2 - y1);
+        final crossH = hours[i] + fraction * (hours[i + 1] - hours[i]);
+
+        if (y1 < 0.0 && y2 >= 0.0 && riseHour == null) {
+          riseHour = crossH;
+        } else if (y1 >= 0.0 && y2 < 0.0 && setHour == null) {
+          setHour = crossH;
+        }
+      }
+    }
+
+    String formatH(double? h) {
+      if (h == null) return "--:--";
+      final totalMin = (h * 60.0).round();
+      final normMin = (totalMin % (24 * 60) + (24 * 60)) % (24 * 60);
+      final hr = normMin ~/ 60;
+      final mn = normMin % 60;
+      return '${hr.toString().padLeft(2, '0')}:${mn.toString().padLeft(2, '0')}';
+    }
 
     return LunarTimesData(
-      moonrise: moonriseStr,
-      moonset: moonsetStr,
-      transit: transitStr,
+      moonrise: formatH(riseHour),
+      moonset: formatH(setHour),
+      transit: formatH(maxAltHour),
       transitAltitude: (maxAlt * 10).round() / 10.0,
-      alwaysUp: anyAbove && !anyBelow,
-      alwaysDown: !anyAbove && anyBelow,
+      alwaysUp: riseHour == null && setHour == null && alts.isNotEmpty && alts[0] > moonHorizon,
+      alwaysDown: riseHour == null && setHour == null && alts.isNotEmpty && alts[0] <= moonHorizon,
     );
   }
 }

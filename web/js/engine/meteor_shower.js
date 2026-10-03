@@ -235,7 +235,10 @@ export class MeteorShowerEngine {
             const horiz = this.raDecToHorizontal(shower.radiantRaDeg, shower.radiantDecDeg, jd, lat, lon);
             const isAbove = horiz.altitude > 0;
             const isActive = this.isDateInWindow(month, day, shower.activeStartMonth, shower.activeStartDay, shower.activeEndMonth, shower.activeEndDay);
-            const isPeak = month === shower.peakMonth && Math.abs(day - shower.peakDay) <= 1;
+            const peakDate = new Date(year, shower.peakMonth - 1, shower.peakDay);
+            const curDate = new Date(year, month - 1, day);
+            const daysDiff = Math.abs(Math.round((curDate - peakDate) / 86400000));
+            const isPeak = daysDiff <= 1;
 
             let visibleRate = 0;
             if (isAbove && isActive) {

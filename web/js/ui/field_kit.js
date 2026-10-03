@@ -75,13 +75,15 @@ export class FieldKitMath {
         const adjusted = baseShutterSec * Math.pow(2, stops);
         let formatted = '';
         if (adjusted < 1.0) {
-            formatted = `1/${Math.round(1.0 / adjusted)}s`;
+            const denom = Math.round(1.0 / adjusted);
+            formatted = (denom <= 1) ? '1.0s' : `1/${denom}s`;
         } else if (adjusted < 60.0) {
             formatted = `${adjusted.toFixed(1)}s`;
         } else {
-            const mins = Math.floor(adjusted / 60.0);
-            const secs = Math.round(adjusted % 60.0);
-            formatted = `${mins}m ${secs}s`;
+            const totalSec = Math.round(adjusted);
+            const mins = Math.floor(totalSec / 60);
+            const secs = totalSec % 60;
+            formatted = (secs === 0) ? `${mins}m` : `${mins}m ${secs}s`;
         }
         return {
             adjustedSec: adjusted,
@@ -114,7 +116,7 @@ export class FieldKitMath {
         const dPhi = (lat2 - lat1) * Math.PI / 180.0;
         const dLambda = (lon2 - lon1) * Math.PI / 180.0;
 
-        const a = Math.sin(dPhi / 2.0) ** 2 + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2.0) ** 2;
+        const a = Math.max(0.0, Math.min(1.0, Math.sin(dPhi / 2.0) ** 2 + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2.0) ** 2));
         const c = 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a));
         const distKm = earthR * c;
         const distMiles = distKm * 0.621371;

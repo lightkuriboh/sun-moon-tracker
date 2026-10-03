@@ -226,13 +226,22 @@ class NdFilterCalculator {
     String formatted;
     if (adjusted < 1.0) {
       final denominator = (1.0 / adjusted).round();
-      formatted = '1/${denominator}s';
+      if (denominator <= 1) {
+        formatted = '1.0s';
+      } else {
+        formatted = '1/${denominator}s';
+      }
     } else if (adjusted < 60.0) {
       formatted = '${adjusted.toStringAsFixed(1)}s';
     } else {
-      final minutes = (adjusted / 60.0).floor();
-      final seconds = (adjusted % 60.0).round();
-      formatted = '${minutes}m ${seconds}s';
+      final totalSec = adjusted.round();
+      final minutes = totalSec ~/ 60;
+      final seconds = totalSec % 60;
+      if (seconds == 0) {
+        formatted = '${minutes}m';
+      } else {
+        formatted = '${minutes}m ${seconds}s';
+      }
     }
 
     return NdFilterResult(
@@ -330,12 +339,13 @@ class DistanceBearingCalculator {
     final deltaPhi = (lat2 - lat1) * math.pi / 180.0;
     final deltaLambda = (lon2 - lon1) * math.pi / 180.0;
 
-    // Haversine formula
-    final a = math.sin(deltaPhi / 2.0) * math.sin(deltaPhi / 2.0) +
-        math.cos(phi1) *
-            math.cos(phi2) *
-            math.sin(deltaLambda / 2.0) *
-            math.sin(deltaLambda / 2.0);
+    // Haversine formula with a clamped to [0.0, 1.0] to prevent NaN near antipodes
+    final a = (math.sin(deltaPhi / 2.0) * math.sin(deltaPhi / 2.0) +
+            math.cos(phi1) *
+                math.cos(phi2) *
+                math.sin(deltaLambda / 2.0) *
+                math.sin(deltaLambda / 2.0))
+        .clamp(0.0, 1.0);
     final c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a));
     final distKm = earthRadiusKm * c;
     final distMiles = distKm * 0.621371;

@@ -326,9 +326,10 @@ class MeteorShowerPosition {
         endDay: shower.activeEndDay,
       );
 
-      // Peak today if within ±1 day of peak date
-      final isPeak = (date.month == shower.peakMonth &&
-          (date.day - shower.peakDay).abs() <= 1);
+      // Peak today if within ±1 calendar day of peak date (handles month boundary)
+      final peakDateThisYear = DateTime(date.year, shower.peakMonth, shower.peakDay);
+      final daysDiff = (DateTime(date.year, date.month, date.day).difference(peakDateThisYear).inDays).abs();
+      final isPeak = daysDiff <= 1;
 
       // Visible rate computation:
       // Rate = ZHR * sin(radiantAltitude) * moonDarknessFactor
