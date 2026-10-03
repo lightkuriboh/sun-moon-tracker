@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/ephemeris_models.dart';
+import '../l10n/app_localizations.dart';
 
 class EphemerisCardsView extends StatelessWidget {
   final SolarTimesData solarTimes;
@@ -16,6 +17,7 @@ class EphemerisCardsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -25,13 +27,13 @@ class EphemerisCardsView extends StatelessWidget {
           subtitle: "Jean Meeus / NOAA",
           children: [
             _buildMetricRow([
-              _buildMetric("Sunrise (-0.833°)", solarTimes.sunrise),
-              _buildMetric("Sunset (-0.833°)", solarTimes.sunset),
+              _buildMetric(l10n?.sunrise ?? "Sunrise (-0.833°)", solarTimes.sunrise),
+              _buildMetric(l10n?.sunset ?? "Sunset (-0.833°)", solarTimes.sunset),
             ]),
             const SizedBox(height: 12),
             _buildMetricRow([
-              _buildMetric("Solar Noon", "${solarTimes.solarNoon} (Alt ${solarTimes.solarNoonAltitude}°)"),
-              _buildMetric("Day Length", "${solarTimes.dayLengthHours} hrs"),
+              _buildMetric(l10n?.solarNoon ?? "Solar Noon", "${solarTimes.solarNoon} (Alt ${solarTimes.solarNoonAltitude}°)"),
+              _buildMetric(l10n?.dayLength ?? "Day Length", "${solarTimes.dayLengthHours} hrs"),
             ]),
           ],
         ),
@@ -42,13 +44,13 @@ class EphemerisCardsView extends StatelessWidget {
           subtitle: "Prime Photographic Light",
           children: [
             _buildMetricRow([
-              _buildMetric("Morning Golden Hour", solarTimes.goldenHourMorning),
-              _buildMetric("Evening Golden Hour", solarTimes.goldenHourEvening),
+              _buildMetric(l10n?.goldenHourMorning ?? "Morning Golden Hour", solarTimes.goldenHourMorning),
+              _buildMetric(l10n?.goldenHourEvening ?? "Evening Golden Hour", solarTimes.goldenHourEvening),
             ]),
             const SizedBox(height: 12),
             _buildMetricRow([
-              _buildMetric("Morning Blue Hour", solarTimes.blueHourMorning),
-              _buildMetric("Evening Blue Hour", solarTimes.blueHourEvening),
+              _buildMetric(l10n?.blueHourMorning ?? "Morning Blue Hour", solarTimes.blueHourMorning),
+              _buildMetric(l10n?.blueHourEvening ?? "Evening Blue Hour", solarTimes.blueHourEvening),
             ]),
           ],
         ),
@@ -86,7 +88,7 @@ class EphemerisCardsView extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        "Age: ${moonPhase.ageDays} days",
+                        "${l10n?.moonAge ?? 'Age'}: ${moonPhase.ageDays} days",
                         style: const TextStyle(color: Colors.white60, fontSize: 11),
                       ),
                       Text(
@@ -100,11 +102,11 @@ class EphemerisCardsView extends StatelessWidget {
             ),
             const Divider(color: Colors.white12, height: 24),
             _buildMetricRow([
-              _buildMetric("Moonrise", lunarTimes.moonrise),
-              _buildMetric("Moonset", lunarTimes.moonset),
+              _buildMetric(l10n?.moonrise ?? "Moonrise", lunarTimes.moonrise),
+              _buildMetric(l10n?.moonset ?? "Moonset", lunarTimes.moonset),
             ]),
             const SizedBox(height: 12),
-            _buildMetric("Moon Transit", "${lunarTimes.transit} (Alt ${lunarTimes.transitAltitude}°)"),
+            _buildMetric(l10n?.moonTransit ?? "Moon Transit", "${lunarTimes.transit} (Alt ${lunarTimes.transitAltitude}°)"),
           ],
         ),
         const SizedBox(height: 16),
@@ -114,11 +116,11 @@ class EphemerisCardsView extends StatelessWidget {
           subtitle: "Dark Sky Transitions",
           children: [
             _buildMetricRow([
-              _buildMetric("Civil (-6°)", "${solarTimes.civilDawn} / ${solarTimes.civilDusk}"),
-              _buildMetric("Nautical (-12°)", "${solarTimes.nauticalDawn} / ${solarTimes.nauticalDusk}"),
+              _buildMetric(l10n != null ? "${l10n.civilDawn} / ${l10n.civilDusk}" : "Civil (-6°)", "${solarTimes.civilDawn} / ${solarTimes.civilDusk}"),
+              _buildMetric(l10n != null ? "${l10n.nauticalDawn} / ${l10n.nauticalDusk}" : "Nautical (-12°)", "${solarTimes.nauticalDawn} / ${solarTimes.nauticalDusk}"),
             ]),
             const SizedBox(height: 12),
-            _buildMetric("Astronomical (-18°)", "${solarTimes.astroDawn} / ${solarTimes.astroDusk}"),
+            _buildMetric(l10n != null ? "${l10n.astronomicalDawn} / ${l10n.astronomicalDusk}" : "Astronomical (-18°)", "${solarTimes.astroDawn} / ${solarTimes.astroDusk}"),
           ],
         ),
       ],

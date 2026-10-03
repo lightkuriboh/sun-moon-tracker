@@ -8,8 +8,9 @@ void main() {
 
     // Verify brand and essential widgets appear
     expect(find.text('LandscapeHelper'), findsOneWidget);
-    expect(find.text('AR Sky'), findsOneWidget);
+    expect(find.text('AR Sky View'), findsOneWidget);
     expect(find.text('Ephemeris'), findsOneWidget);
     expect(find.text('3D Compass'), findsOneWidget);
+    expect(find.text('Field Kit'), findsOneWidget);
   });
 }

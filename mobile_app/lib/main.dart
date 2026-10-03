@@ -244,20 +244,17 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     }
   }
 
-  String _getPhotoTip() {
+  String _getPhotoTip(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final alt = _currentSunPos.altitude;
     if (alt >= -4.0 && alt <= 6.0) {
-      return "✨ Prime Golden Hour: Warm directional amber light with long cinematic shadows.";
+      return l10n?.photoTipGoldenHour ?? "✨ Prime Golden Hour: Warm directional amber light with long cinematic shadows.";
     } else if (alt >= -6.0 && alt < -4.0) {
-      return "🌌 Magic Blue Hour: Vibrant deep indigo sky balancing artificial city lights.";
-    } else if (alt > 6.0 && alt < 20.0) {
-      return "🌤️ Warm Low Sun: Gentle natural contrast before harsh midday illumination.";
+      return l10n?.photoTipBlueHour ?? "🌌 Magic Blue Hour: Vibrant deep indigo sky balancing artificial city lights.";
     } else if (alt >= 20.0) {
-      return "☀️ Overhead Sun: High dynamic range. Use polarizing or ND filters for water & sky.";
-    } else if (_currentMoonPos.isAboveHorizon && _moonPhase.illuminationFraction > 0.65) {
-      return "🌕 Moonlit Landscape: Bright moonlight illuminates foreground mountain terrain.";
+      return l10n?.photoTipDaylight ?? "☀️ Overhead Sun: High dynamic range. Use polarizing or ND filters for water & sky.";
     } else {
-      return "✨ Dark Sky Astrophotography: Deep night skies optimal for Milky Way & star trails.";
+      return l10n?.photoTipNightAstro ?? "✨ Dark Sky Astrophotography: Deep night skies optimal for Milky Way & star trails.";
     }
   }
 
@@ -316,6 +313,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final h = _minuteOfDay ~/ 60;
     final m = _minuteOfDay % 60;
     final timeStr = '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}${_isLiveTime ? " (LIVE)" : ""}';
@@ -330,7 +328,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text("LandscapeHelper", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                Text(l10n?.appTitle ?? "LandscapeHelper", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 Text(
                   _location.name,
                   style: const TextStyle(fontSize: 11, color: Colors.white54),
@@ -450,7 +448,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                     child: Row(
                       children: [
                         _buildFilterPill(
-                          label: "☀️🌙 Both",
+                          label: l10n?.filterBoth ?? "☀️🌙 Both",
                           isSelected: _showSun && _showMoon,
                           activeColor: Colors.white,
                           onTap: () {
@@ -463,7 +461,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                         if (FeatureGateService().isEnabled('sun_tracking')) ...[
                           const SizedBox(width: 6),
                           _buildFilterPill(
-                            label: "☀️ Sun",
+                            label: l10n?.filterSun ?? "☀️ Sun",
                             isSelected: _showSun && !_showMoon,
                             activeColor: const Color(0xFFFFB703),
                             onTap: () {
@@ -477,7 +475,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                         if (FeatureGateService().isEnabled('moon_tracking')) ...[
                           const SizedBox(width: 6),
                           _buildFilterPill(
-                            label: "🌙 Moon",
+                            label: l10n?.filterMoon ?? "🌙 Moon",
                             isSelected: !_showSun && _showMoon,
                             activeColor: const Color(0xFF38BDF8),
                             onTap: () {
@@ -491,7 +489,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                         if (FeatureGateService().isEnabled('milky_way')) ...[
                           const SizedBox(width: 6),
                           _buildFilterPill(
-                            label: "🌌 Milky Way",
+                            label: l10n?.filterMilkyWay ?? "🌌 Milky Way",
                             isSelected: _showMilkyWay,
                             activeColor: const Color(0xFFA855F7),
                             onTap: () {
@@ -504,7 +502,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                         if (FeatureGateService().isEnabled('constellations')) ...[
                           const SizedBox(width: 6),
                           _buildFilterPill(
-                            label: "✨ Stars (${_selectedConstellationIds.length})",
+                            label: l10n != null ? l10n.filterStars(_selectedConstellationIds.length) : "✨ Stars (${_selectedConstellationIds.length})",
                             isSelected: _showConstellations,
                             activeColor: const Color(0xFF38BDF8),
                             onTap: () {
@@ -523,14 +521,14 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
                               ),
-                              child: const Row(
+                              child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.tune, size: 12, color: Color(0xFF38BDF8)),
-                                  SizedBox(width: 4),
+                                  const Icon(Icons.tune, size: 12, color: Color(0xFF38BDF8)),
+                                  const SizedBox(width: 4),
                                   Text(
-                                    "Choose",
-                                    style: TextStyle(
+                                    l10n?.filterChoose ?? "Choose",
+                                    style: const TextStyle(
                                       color: Color(0xFF38BDF8),
                                       fontSize: 11,
                                       fontWeight: FontWeight.bold,
@@ -544,7 +542,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                         if (FeatureGateService().isEnabled('meteor_showers')) ...[
                           const SizedBox(width: 6),
                           _buildFilterPill(
-                            label: "☄️ Meteors",
+                            label: l10n?.filterMeteors ?? "☄️ Meteors",
                             isSelected: _showMeteors,
                             activeColor: const Color(0xFFF59E0B),
                             onTap: () {
@@ -656,7 +654,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                 _updateCurrentTimePos();
               });
             },
-            photographyTip: _getPhotoTip(),
+            photographyTip: _getPhotoTip(context),
           ),
         ],
       ),
@@ -669,26 +667,26 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             _currentTabIndex = idx;
           });
         },
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            icon: Icon(Icons.camera_alt_outlined),
-            selectedIcon: Icon(Icons.camera_alt, color: Color(0xFFFFB703)),
-            label: "AR Sky",
+            icon: const Icon(Icons.camera_alt_outlined),
+            selectedIcon: const Icon(Icons.camera_alt, color: Color(0xFFFFB703)),
+            label: l10n?.navArSky ?? "AR Sky",
           ),
           NavigationDestination(
-            icon: Icon(Icons.wb_twilight_outlined),
-            selectedIcon: Icon(Icons.wb_twilight, color: Color(0xFFFFB703)),
-            label: "Ephemeris",
+            icon: const Icon(Icons.wb_twilight_outlined),
+            selectedIcon: const Icon(Icons.wb_twilight, color: Color(0xFFFFB703)),
+            label: l10n?.navEphemeris ?? "Ephemeris",
           ),
           NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore, color: Color(0xFFFFB703)),
-            label: "3D Compass",
+            icon: const Icon(Icons.explore_outlined),
+            selectedIcon: const Icon(Icons.explore, color: Color(0xFFFFB703)),
+            label: l10n?.nav3dCompass ?? "3D Compass",
           ),
           NavigationDestination(
-            icon: Icon(Icons.handyman_outlined),
-            selectedIcon: Icon(Icons.handyman, color: Color(0xFFFFB703)),
-            label: "Field Kit",
+            icon: const Icon(Icons.handyman_outlined),
+            selectedIcon: const Icon(Icons.handyman, color: Color(0xFFFFB703)),
+            label: l10n?.navFieldKit ?? "Field Kit",
           ),
         ],
       ),

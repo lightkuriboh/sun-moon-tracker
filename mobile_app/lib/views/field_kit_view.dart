@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/field_kit_tools.dart';
 import '../services/feature_gate_service.dart';
+import '../l10n/app_localizations.dart';
 
 /// Field Kit View — 4th Bottom Navigation Tab.
 /// Provides a portable toolbox of photography & outdoor utilities.
@@ -63,6 +64,7 @@ class _FieldKitViewState extends State<FieldKitView> {
   }
 
   Widget _buildToolGrid() {
+    final l10n = AppLocalizations.of(context);
     final gate = FeatureGateService();
 
     final tools = [
@@ -70,7 +72,7 @@ class _FieldKitViewState extends State<FieldKitView> {
         _ToolItem(
           id: 'fov',
           icon: '📐',
-          title: 'FOV Calculator',
+          title: l10n?.fovCalcTitle ?? 'FOV Calculator',
           subtitle: 'Field of view across focal lengths & sensor sizes',
           color: const Color(0xFF38BDF8),
         ),
@@ -78,7 +80,7 @@ class _FieldKitViewState extends State<FieldKitView> {
         _ToolItem(
           id: 'focus_stack',
           icon: '🔍',
-          title: 'Focus Stack Calculator',
+          title: l10n?.focusStackCalcTitle ?? 'Focus Stack Calculator',
           subtitle: 'Depth of field, hyperfocal, & step distribution',
           color: const Color(0xFF34D399),
         ),
@@ -86,7 +88,7 @@ class _FieldKitViewState extends State<FieldKitView> {
         _ToolItem(
           id: 'night_exposure',
           icon: '🌟',
-          title: 'Night Sky Exposure',
+          title: l10n?.nightExposureCalcTitle ?? 'Night Sky Exposure',
           subtitle: '500 Rule & NPF Rule to avoid star trailing',
           color: const Color(0xFFA855F7),
         ),
@@ -94,7 +96,7 @@ class _FieldKitViewState extends State<FieldKitView> {
         _ToolItem(
           id: 'nd_filter',
           icon: '🔆',
-          title: 'ND Filter Calculator',
+          title: l10n?.ndFilterCalcTitle ?? 'ND Filter Calculator',
           subtitle: 'Shutter speed adjustment & bulb exposure timer',
           color: const Color(0xFFFFB703),
         ),
@@ -102,7 +104,7 @@ class _FieldKitViewState extends State<FieldKitView> {
         _ToolItem(
           id: 'apparent_size',
           icon: '📏',
-          title: 'Moon Size Calculator',
+          title: l10n?.apparentSizeCalcTitle ?? 'Moon Size Calculator',
           subtitle: 'Apparent diameter in mm & frame percentage',
           color: const Color(0xFFF43F5E),
         ),
@@ -110,7 +112,7 @@ class _FieldKitViewState extends State<FieldKitView> {
         _ToolItem(
           id: 'sun_terrain',
           icon: '🏔️',
-          title: 'Sun & Terrain Elevation',
+          title: l10n?.sunTerrainCalcTitle ?? 'Sun & Terrain Elevation',
           subtitle: 'Ridgeline obstruction & effective light timing',
           color: const Color(0xFFEAB308),
         ),
@@ -118,7 +120,7 @@ class _FieldKitViewState extends State<FieldKitView> {
         _ToolItem(
           id: 'distance_bearing',
           icon: '🧭',
-          title: 'Distance & Bearing',
+          title: l10n?.distanceBearingCalcTitle ?? 'Distance & Bearing',
           subtitle: 'Great circle navigation distance & compass bearing',
           color: const Color(0xFF06B6D4),
         ),
@@ -128,11 +130,11 @@ class _FieldKitViewState extends State<FieldKitView> {
       padding: const EdgeInsets.all(16),
       children: [
         Row(
-          children: const [
-            Text('🧰 ', style: TextStyle(fontSize: 22)),
+          children: [
+            const Text('🧰 ', style: TextStyle(fontSize: 22)),
             Text(
-              'Field Kit Tools',
-              style: TextStyle(
+              l10n?.fieldKitTitle ?? 'Field Kit Tools',
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
@@ -197,40 +199,41 @@ class _FieldKitViewState extends State<FieldKitView> {
   }
 
   Widget _buildActiveTool() {
+    final l10n = AppLocalizations.of(context);
     Widget content;
     String title;
 
     switch (_selectedToolId) {
       case 'fov':
-        title = '📐 FOV Calculator';
+        title = '📐 ${l10n?.fovCalcTitle ?? "FOV Calculator"}';
         content = _buildFovTool();
         break;
       case 'focus_stack':
-        title = '🔍 Focus Stack Calculator';
+        title = '🔍 ${l10n?.focusStackCalcTitle ?? "Focus Stack Calculator"}';
         content = _buildFocusStackTool();
         break;
       case 'night_exposure':
-        title = '🌟 Night Sky Exposure';
+        title = '🌟 ${l10n?.nightExposureCalcTitle ?? "Night Sky Exposure"}';
         content = _buildNightExposureTool();
         break;
       case 'nd_filter':
-        title = '🔆 ND Filter Calculator';
+        title = '🔆 ${l10n?.ndFilterCalcTitle ?? "ND Filter Calculator"}';
         content = _buildNdFilterTool();
         break;
       case 'apparent_size':
-        title = '📏 Moon Size Calculator';
+        title = '📏 ${l10n?.apparentSizeCalcTitle ?? "Moon Size Calculator"}';
         content = _buildApparentSizeTool();
         break;
       case 'sun_terrain':
-        title = '🏔️ Sun & Terrain Elevation';
+        title = '🏔️ ${l10n?.sunTerrainCalcTitle ?? "Sun & Terrain Elevation"}';
         content = _buildSunTerrainTool();
         break;
       case 'distance_bearing':
-        title = '🧭 Distance & Bearing';
+        title = '🧭 ${l10n?.distanceBearingCalcTitle ?? "Distance & Bearing"}';
         content = _buildDistanceBearingTool();
         break;
       default:
-        title = 'Field Kit';
+        title = l10n?.fieldKitTitle ?? 'Field Kit';
         content = const SizedBox();
     }
 
