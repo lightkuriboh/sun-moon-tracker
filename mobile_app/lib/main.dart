@@ -3,15 +3,17 @@ import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'engine/engine_ffi.dart';
 import 'models/ephemeris_models.dart';
+import 'services/feature_gate_service.dart';
 import 'views/ar_camera_view.dart';
 import 'views/ephemeris_cards_view.dart';
 import 'views/compass_3d_view.dart';
 import 'views/timeline_scrubber.dart';
 import 'views/constellation_picker_sheet.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LandscapeEngineBridge.initialize();
+  await FeatureGateService().initialize();
   runApp(const LandscapeHelperApp());
 }
 
@@ -434,79 +436,87 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                             });
                           },
                         ),
-                        const SizedBox(width: 6),
-                        _buildFilterPill(
-                          label: "☀️ Sun",
-                          isSelected: _showSun && !_showMoon,
-                          activeColor: const Color(0xFFFFB703),
-                          onTap: () {
-                            setState(() {
-                              _showSun = true;
-                              _showMoon = false;
-                            });
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        _buildFilterPill(
-                          label: "🌙 Moon",
-                          isSelected: !_showSun && _showMoon,
-                          activeColor: const Color(0xFF38BDF8),
-                          onTap: () {
-                            setState(() {
-                              _showSun = false;
-                              _showMoon = true;
-                            });
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        _buildFilterPill(
-                          label: "🌌 Milky Way",
-                          isSelected: _showMilkyWay,
-                          activeColor: const Color(0xFFA855F7),
-                          onTap: () {
-                            setState(() {
-                              _showMilkyWay = !_showMilkyWay;
-                            });
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        _buildFilterPill(
-                          label: "✨ Stars (${_selectedConstellationIds.length})",
-                          isSelected: _showConstellations,
-                          activeColor: const Color(0xFF38BDF8),
-                          onTap: () {
-                            setState(() {
-                              _showConstellations = !_showConstellations;
-                            });
-                          },
-                        ),
-                        const SizedBox(width: 4),
-                        GestureDetector(
-                          onTap: _openConstellationPicker,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1E293B),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.tune, size: 12, color: Color(0xFF38BDF8)),
-                                SizedBox(width: 4),
-                                Text(
-                                  "Choose",
-                                  style: TextStyle(
-                                    color: Color(0xFF38BDF8),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
+                        if (FeatureGateService().isEnabled('sun_tracking')) ...[
+                          const SizedBox(width: 6),
+                          _buildFilterPill(
+                            label: "☀️ Sun",
+                            isSelected: _showSun && !_showMoon,
+                            activeColor: const Color(0xFFFFB703),
+                            onTap: () {
+                              setState(() {
+                                _showSun = true;
+                                _showMoon = false;
+                              });
+                            },
+                          ),
+                        ],
+                        if (FeatureGateService().isEnabled('moon_tracking')) ...[
+                          const SizedBox(width: 6),
+                          _buildFilterPill(
+                            label: "🌙 Moon",
+                            isSelected: !_showSun && _showMoon,
+                            activeColor: const Color(0xFF38BDF8),
+                            onTap: () {
+                              setState(() {
+                                _showSun = false;
+                                _showMoon = true;
+                              });
+                            },
+                          ),
+                        ],
+                        if (FeatureGateService().isEnabled('milky_way')) ...[
+                          const SizedBox(width: 6),
+                          _buildFilterPill(
+                            label: "🌌 Milky Way",
+                            isSelected: _showMilkyWay,
+                            activeColor: const Color(0xFFA855F7),
+                            onTap: () {
+                              setState(() {
+                                _showMilkyWay = !_showMilkyWay;
+                              });
+                            },
+                          ),
+                        ],
+                        if (FeatureGateService().isEnabled('constellations')) ...[
+                          const SizedBox(width: 6),
+                          _buildFilterPill(
+                            label: "✨ Stars (${_selectedConstellationIds.length})",
+                            isSelected: _showConstellations,
+                            activeColor: const Color(0xFF38BDF8),
+                            onTap: () {
+                              setState(() {
+                                _showConstellations = !_showConstellations;
+                              });
+                            },
+                          ),
+                          const SizedBox(width: 4),
+                          GestureDetector(
+                            onTap: _openConstellationPicker,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF1E293B),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.tune, size: 12, color: Color(0xFF38BDF8)),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    "Choose",
+                                    style: TextStyle(
+                                      color: Color(0xFF38BDF8),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
