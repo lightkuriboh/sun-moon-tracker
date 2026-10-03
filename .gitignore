@@ -1,0 +1,22 @@
+# C++ build artifacts and test binaries
+cpp_core/test_engine
+cpp_core/test_comprehensive
+cpp_core/*.so
+cpp_core/*.dylib
+cpp_core/*.dll
+cpp_core/*.o
+cpp_core/*.a
+
+# Flutter & Dart artifacts
+mobile_app/coverage/
+*.lcov
+*.info
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.bak
+*~
