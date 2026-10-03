@@ -9,6 +9,7 @@ import 'views/ephemeris_cards_view.dart';
 import 'views/compass_3d_view.dart';
 import 'views/timeline_scrubber.dart';
 import 'views/constellation_picker_sheet.dart';
+import 'l10n/app_localizations.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,8 @@ class LandscapeHelperApp extends StatelessWidget {
     return MaterialApp(
       title: 'LandscapeHelper',
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
