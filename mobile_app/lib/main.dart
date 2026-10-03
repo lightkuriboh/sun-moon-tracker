@@ -9,6 +9,7 @@ import 'views/ephemeris_cards_view.dart';
 import 'views/compass_3d_view.dart';
 import 'views/timeline_scrubber.dart';
 import 'views/constellation_picker_sheet.dart';
+import 'views/field_kit_view.dart';
 import 'l10n/app_localizations.dart';
 
 Future<void> main() async {
@@ -589,6 +590,11 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   showConstellations: _showConstellations,
                   onOpenConstellations: _openConstellationPicker,
                 ),
+                FieldKitView(
+                  currentLatitude: _location.latitude,
+                  currentLongitude: _location.longitude,
+                  currentSunAltitude: _currentSunPos.altitude,
+                ),
               ],
             ),
           ),
@@ -638,6 +644,11 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             icon: Icon(Icons.explore_outlined),
             selectedIcon: Icon(Icons.explore, color: Color(0xFFFFB703)),
             label: "3D Compass",
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.handyman_outlined),
+            selectedIcon: Icon(Icons.handyman, color: Color(0xFFFFB703)),
+            label: "Field Kit",
           ),
         ],
       ),
