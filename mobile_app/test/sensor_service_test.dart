@@ -92,6 +92,62 @@ void main() {
       expect(reversed.heading, isNotNull);
     });
 
+    test('Stage 1: Transient spike is rejected, but sustained movement re-acquires after 3 samples', () {
+      final smoother = SensorSmoother(spikeRejectThreshold: 30.0, spikeConfirmCount: 3);
+      smoother.update(rawHeading: 100.0, rawPitch: 0.0, rawRoll: 0.0);
+
+      // Frame 1 of sudden jump to 160° (delta 60° > 30°): rejected as spike
+      final sample1 = smoother.update(rawHeading: 160.0, rawPitch: 0.0, rawRoll: 0.0);
+      expect(sample1.heading, closeTo(100.0, 1.0));
+
+      // Frame 2 at 160°: still pending confirmation
+      final sample2 = smoother.update(rawHeading: 160.0, rawPitch: 0.0, rawRoll: 0.0);
+      expect(sample2.heading, closeTo(100.0, 1.0));
+
+      // Frame 3 at 160°: confirmed as real movement! Re-acquired!
+      final sample3 = smoother.update(rawHeading: 160.0, rawPitch: 0.0, rawRoll: 0.0);
+      // Smoother now actively moves toward 160°
+      expect(sample3.heading, greaterThan(100.0));
+
+      // Continued tracking advances further
+      final sample4 = smoother.update(rawHeading: 160.0, rawPitch: 0.0, rawRoll: 0.0);
+      expect(sample4.heading, greaterThan(sample3.heading));
+    });
+
+    test('Stage 2: Per-axis independent speed tracking (pitch tilt does not depend on heading speed)', () {
+      final smoother = SensorSmoother();
+      smoother.update(rawHeading: 180.0, rawPitch: 0.0, rawRoll: 0.0, dt: 0.02);
+
+      // Fast pitch ramp (40 deg/sec = 0.8 deg per 20ms tick), heading stationary
+      for (int i = 1; i <= 20; i++) {
+        smoother.update(
+          rawHeading: 180.0,
+          rawPitch: i * 0.8,
+          rawRoll: 0.0,
+          dt: 0.02,
+        );
+      }
+
+      // Pitch speed is tracked independently of static heading
+      expect(smoother.recentSpeedP, greaterThan(10.0));
+      expect(smoother.recentSpeedH, closeTo(0.0, 0.5));
+      expect(smoother.smoothedPitch, greaterThan(5.0));
+    });
+
+    test('reseedHeading flips heading without triggering spike rejection', () {
+      final smoother = SensorSmoother();
+      smoother.update(rawHeading: 10.0, rawPitch: 0.0, rawRoll: 0.0);
+      expect(smoother.smoothedHeading, closeTo(10.0, 0.1));
+
+      // Reseed by 180°
+      smoother.reseedHeading(180.0);
+      expect(smoother.smoothedHeading, closeTo(190.0, 0.1));
+
+      // Next tick at 190.0 is tracked normally
+      final next = smoother.update(rawHeading: 190.0, rawPitch: 0.0, rawRoll: 0.0);
+      expect(next.heading, closeTo(190.0, 0.5));
+    });
+
     test('Clamps pitch and roll within safe physical viewing bounds', () {
       final smoother = SensorSmoother();
       smoother.update(rawHeading: 0.0, rawPitch: 0.0, rawRoll: 0.0);
@@ -225,9 +281,50 @@ void main() {
 
       service.setUpsideDown(true);
       expect(service.isUpsideDown.value, isTrue);
+      expect(service.inversionMode.value, InversionMode.inverted);
 
       service.toggleUpsideDown();
       expect(service.isUpsideDown.value, isFalse);
+      expect(service.inversionMode.value, InversionMode.normal);
+    });
+
+    test('InversionMode tri-state and manual lock ignores accelerometer auto-detection', () async {
+      service.start();
+      expect(service.inversionMode.value, InversionMode.auto);
+      expect(service.isUpsideDown.value, isFalse);
+
+      // Auto detects upside-down
+      accelController.add(AccelerometerEvent(0.0, -9.81, 0.0, DateTime.now()));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(service.isUpsideDown.value, isTrue);
+
+      // Manually lock to Normal
+      service.setInversionMode(InversionMode.normal);
+      expect(service.isUpsideDown.value, isFalse);
+      expect(service.inversionMode.value, InversionMode.normal);
+
+      // Subsequent upside-down accelerometer reading does NOT revert manual lock
+      accelController.add(AccelerometerEvent(0.0, -9.81, 0.0, DateTime.now()));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(service.isUpsideDown.value, isFalse); // Stays false!
+
+      // Cycle mode: Normal -> Auto -> Inverted -> Normal
+      service.cycleInversionMode();
+      expect(service.inversionMode.value, InversionMode.auto);
+
+      // Now auto-detect takes effect again
+      accelController.add(AccelerometerEvent(0.0, -9.81, 0.0, DateTime.now()));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(service.isUpsideDown.value, isTrue);
+
+      service.cycleInversionMode();
+      expect(service.inversionMode.value, InversionMode.inverted);
+      expect(service.isUpsideDown.value, isTrue);
+
+      // Upright accel event does NOT break inverted lock
+      accelController.add(AccelerometerEvent(0.0, 9.81, 0.0, DateTime.now()));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(service.isUpsideDown.value, isTrue);
     });
 
     test('Singleton factory returns default instance', () {

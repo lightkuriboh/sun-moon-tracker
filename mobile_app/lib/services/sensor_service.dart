@@ -41,6 +41,7 @@ class SensorSmoother {
   final double velocityLow; // e.g. 2.0 °/s
   final double velocityHigh; // e.g. 15.0 °/s
   final double overshootDamp; // e.g. 0.5
+  final int spikeConfirmCount; // consecutive frames before re-acquiring spike (default 3)
 
   double _smoothedHeading = 0.0;
   double _smoothedPitch = 0.0;
@@ -52,11 +53,20 @@ class SensorSmoother {
   double _prevRawPitch = 0.0;
   double _prevRawRoll = 0.0;
 
+  int _spikeCountH = 0;
+  double _candidateSpikeH = 0.0;
+  int _spikeCountP = 0;
+  double _candidateSpikeP = 0.0;
+  int _spikeCountR = 0;
+  double _candidateSpikeR = 0.0;
+
   double _prevVelocityH = 0.0;
   double _prevVelocityP = 0.0;
   double _prevVelocityR = 0.0;
 
   double _recentSpeedH = 0.0;
+  double _recentSpeedP = 0.0;
+  double _recentSpeedR = 0.0;
 
   bool _initialized = false;
 
@@ -69,9 +79,16 @@ class SensorSmoother {
     this.velocityLow = 2.0,
     this.velocityHigh = 15.0,
     this.overshootDamp = 0.5,
+    this.spikeConfirmCount = 3,
   });
 
   bool get isInitialized => _initialized;
+  double get smoothedHeading => _smoothedHeading;
+  double get smoothedPitch => _smoothedPitch;
+  double get smoothedRoll => _smoothedRoll;
+  double get recentSpeedH => _recentSpeedH;
+  double get recentSpeedP => _recentSpeedP;
+  double get recentSpeedR => _recentSpeedR;
 
   /// Shortest angular difference from current to target in degrees [-180, 180].
   static double shortestAngleDiff(double target, double current) {
@@ -94,7 +111,26 @@ class SensorSmoother {
     _prevVelocityP = 0.0;
     _prevVelocityR = 0.0;
     _recentSpeedH = 0.0;
+    _recentSpeedP = 0.0;
+    _recentSpeedR = 0.0;
+    _spikeCountH = 0;
+    _spikeCountP = 0;
+    _spikeCountR = 0;
+    _candidateSpikeH = 0.0;
+    _candidateSpikeP = 0.0;
+    _candidateSpikeR = 0.0;
     _initialized = false;
+  }
+
+  /// Re-seeds heading when coordinate system flips (e.g. upside-down mount inversion)
+  /// so it does not trigger false spike rejections.
+  void reseedHeading(double deltaDeg) {
+    if (!_initialized) return;
+    _smoothedHeading = (_smoothedHeading + deltaDeg + 360.0) % 360.0;
+    _prevRawHeading = (_prevRawHeading + deltaDeg + 360.0) % 360.0;
+    _candidateSpikeH = (_candidateSpikeH + deltaDeg + 360.0) % 360.0;
+    _spikeCountH = 0;
+    _prevVelocityH = 0.0;
   }
 
   /// Process raw inputs and return smoothed orientation.
@@ -130,62 +166,131 @@ class SensorSmoother {
     }
 
     // -------------------------------------------------------------
-    // Stage 1: Jitter Gate (Pre-filter: Spike Rejection & Deadband)
+    // Stage 1: Jitter Gate (Pre-filter: Spike Rejection & Re-acquisition)
     // -------------------------------------------------------------
     final dRawH = shortestAngleDiff(rawHeading, _prevRawHeading);
     final dRawP = rawPitch - _prevRawPitch;
     final dRawR = rawRoll - _prevRawRoll;
 
+    // Per-axis instant speed calculation from raw sensor deltas
+    final instantSpeedH = dRawH.abs() / dt;
+    final instantSpeedP = dRawP.abs() / dt;
+    final instantSpeedR = dRawR.abs() / dt;
+
+    _recentSpeedH = _recentSpeedH * 0.8 + instantSpeedH * 0.2;
+    _recentSpeedP = _recentSpeedP * 0.8 + instantSpeedP * 0.2;
+    _recentSpeedR = _recentSpeedR * 0.8 + instantSpeedR * 0.2;
+
+    // Heading spike rejection with re-acquisition
     double filteredRawH = rawHeading;
     if (dRawH.abs() > spikeRejectThreshold) {
-      filteredRawH = _prevRawHeading;
+      final dCand = shortestAngleDiff(rawHeading, _candidateSpikeH).abs();
+      if (_spikeCountH > 0 && dCand < 10.0) {
+        _spikeCountH++;
+      } else {
+        _spikeCountH = 1;
+        _candidateSpikeH = rawHeading;
+      }
+
+      if (_spikeCountH >= spikeConfirmCount) {
+        // Confirmed intentional turn or orientation re-acquisition
+        filteredRawH = rawHeading;
+        _prevRawHeading = rawHeading;
+        _spikeCountH = 0;
+      } else {
+        filteredRawH = _prevRawHeading;
+      }
+    } else {
+      _spikeCountH = 0;
+      _prevRawHeading = rawHeading;
     }
 
+    // Pitch spike rejection with re-acquisition
     double filteredRawP = rawPitch;
     if (dRawP.abs() > spikeRejectThreshold) {
-      filteredRawP = _prevRawPitch;
+      final dCand = (rawPitch - _candidateSpikeP).abs();
+      if (_spikeCountP > 0 && dCand < 10.0) {
+        _spikeCountP++;
+      } else {
+        _spikeCountP = 1;
+        _candidateSpikeP = rawPitch;
+      }
+
+      if (_spikeCountP >= spikeConfirmCount) {
+        filteredRawP = rawPitch;
+        _prevRawPitch = rawPitch;
+        _spikeCountP = 0;
+      } else {
+        filteredRawP = _prevRawPitch;
+      }
+    } else {
+      _spikeCountP = 0;
+      _prevRawPitch = rawPitch;
     }
 
+    // Roll spike rejection with re-acquisition
     double filteredRawR = rawRoll;
     if (dRawR.abs() > spikeRejectThreshold) {
-      filteredRawR = _prevRawRoll;
+      final dCand = (rawRoll - _candidateSpikeR).abs();
+      if (_spikeCountR > 0 && dCand < 10.0) {
+        _spikeCountR++;
+      } else {
+        _spikeCountR = 1;
+        _candidateSpikeR = rawRoll;
+      }
+
+      if (_spikeCountR >= spikeConfirmCount) {
+        filteredRawR = rawRoll;
+        _prevRawRoll = rawRoll;
+        _spikeCountR = 0;
+      } else {
+        filteredRawR = _prevRawRoll;
+      }
+    } else {
+      _spikeCountR = 0;
+      _prevRawRoll = rawRoll;
     }
 
-    // Update recent speed estimate for adaptive deadband
-    final instantSpeedH = dRawH.abs() / dt;
-    _recentSpeedH = _recentSpeedH * 0.8 + instantSpeedH * 0.2;
+    // Per-axis Adaptive Deadband
+    final speedNormH = (_recentSpeedH / 5.0).clamp(0.0, 1.0);
+    final speedNormP = (_recentSpeedP / 5.0).clamp(0.0, 1.0);
+    final speedNormR = (_recentSpeedR / 5.0).clamp(0.0, 1.0);
 
-    final speedNorm = (_recentSpeedH / 5.0).clamp(0.0, 1.0);
-    final deadband = deadbandMax + (deadbandMin - deadbandMax) * speedNorm;
+    final deadbandH = deadbandMax + (deadbandMin - deadbandMax) * speedNormH;
+    final deadbandP = deadbandMax + (deadbandMin - deadbandMax) * speedNormP;
+    final deadbandR = deadbandMax + (deadbandMin - deadbandMax) * speedNormR;
 
-    if (shortestAngleDiff(filteredRawH, _smoothedHeading).abs() < deadband) {
+    if (shortestAngleDiff(filteredRawH, _smoothedHeading).abs() < deadbandH) {
       filteredRawH = _smoothedHeading;
     }
-    if ((filteredRawP - _smoothedPitch).abs() < deadband) {
+    if ((filteredRawP - _smoothedPitch).abs() < deadbandP) {
       filteredRawP = _smoothedPitch;
     }
-    if ((filteredRawR - _smoothedRoll).abs() < deadband) {
+    if ((filteredRawR - _smoothedRoll).abs() < deadbandR) {
       filteredRawR = _smoothedRoll;
     }
 
-    _prevRawHeading = filteredRawH;
-    _prevRawPitch = filteredRawP;
-    _prevRawRoll = filteredRawR;
-
     // -------------------------------------------------------------
-    // Stage 2: Adaptive EMA (Frequency-Dependent Smoothing)
+    // Stage 2: Adaptive EMA (Per-Axis Frequency-Dependent Smoothing)
     // -------------------------------------------------------------
-    final t = ((_recentSpeedH - velocityLow) / (velocityHigh - velocityLow))
+    final tH = ((_recentSpeedH - velocityLow) / (velocityHigh - velocityLow))
         .clamp(0.0, 1.0);
-    final alpha = alphaMin + (alphaMax - alphaMin) * t;
+    final tP = ((_recentSpeedP - velocityLow) / (velocityHigh - velocityLow))
+        .clamp(0.0, 1.0);
+    final tR = ((_recentSpeedR - velocityLow) / (velocityHigh - velocityLow))
+        .clamp(0.0, 1.0);
+
+    final alphaH = alphaMin + (alphaMax - alphaMin) * tH;
+    final alphaP = alphaMin + (alphaMax - alphaMin) * tP;
+    final alphaR = alphaMin + (alphaMax - alphaMin) * tR;
 
     final targetDiffH = shortestAngleDiff(filteredRawH, _smoothedHeading);
     final targetDiffP = filteredRawP - _smoothedPitch;
     final targetDiffR = filteredRawR - _smoothedRoll;
 
-    double velH = targetDiffH * alpha;
-    double velP = targetDiffP * alpha;
-    double velR = targetDiffR * alpha;
+    double velH = targetDiffH * alphaH;
+    double velP = targetDiffP * alphaP;
+    double velR = targetDiffR * alphaR;
 
     // -------------------------------------------------------------
     // Stage 3: Velocity Damping (Overshoot Prevention)
@@ -212,9 +317,9 @@ class SensorSmoother {
     final dC3dPitch = rawCompass3dPitch - _smoothedCompass3dPitch;
     final dC3dRoll = rawCompass3dRoll - _smoothedCompass3dRoll;
     _smoothedCompass3dPitch =
-        (_smoothedCompass3dPitch + dC3dPitch * alpha).clamp(0.0, 90.0);
+        (_smoothedCompass3dPitch + dC3dPitch * alphaP).clamp(0.0, 90.0);
     _smoothedCompass3dRoll =
-        (_smoothedCompass3dRoll + dC3dRoll * alpha).clamp(-60.0, 60.0);
+        (_smoothedCompass3dRoll + dC3dRoll * alphaR).clamp(-60.0, 60.0);
 
     return SmoothedOrientation(
       heading: _smoothedHeading,
@@ -224,6 +329,18 @@ class SensorSmoother {
       compass3dRoll: _smoothedCompass3dRoll,
     );
   }
+}
+
+/// Device mount inversion mode.
+enum InversionMode {
+  /// Automatically infer inversion status via accelerometer Y threshold.
+  auto,
+
+  /// Enforce normal upright orientation (manual override).
+  normal,
+
+  /// Enforce inverted/upside-down orientation (manual override).
+  inverted,
 }
 
 /// Singleton service managing shared device compass & accelerometer streams.
@@ -273,7 +390,18 @@ class SensorService {
   final ValueNotifier<bool> isSensorActive = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isAvailable = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isUpsideDown = ValueNotifier<bool>(false);
-  bool autoDetectUpsideDown = true;
+  final ValueNotifier<InversionMode> inversionMode =
+      ValueNotifier<InversionMode>(InversionMode.auto);
+
+  bool get autoDetectUpsideDown => inversionMode.value == InversionMode.auto;
+  set autoDetectUpsideDown(bool value) {
+    if (value) {
+      inversionMode.value = InversionMode.auto;
+    } else {
+      inversionMode.value =
+          isUpsideDown.value ? InversionMode.inverted : InversionMode.normal;
+    }
+  }
 
   StreamSubscription<CompassEvent>? _compassSub;
   StreamSubscription<AccelerometerEvent>? _accelSub;
@@ -292,17 +420,51 @@ class SensorService {
 
   int get subscriberCount => _listenerCount;
 
-  /// Set upside down mount status manually.
-  void setUpsideDown(bool inverted) {
+  /// Explicitly apply inversion state and reseed smoother.
+  void _applyInversion(bool inverted) {
     if (isUpsideDown.value != inverted) {
       isUpsideDown.value = inverted;
       if (_hasHeadingSample) {
         _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
       }
+      _smoother.reseedHeading(180.0);
+      heading.value = (_smoother.smoothedHeading + 360.0) % 360.0;
     }
   }
 
-  /// Toggle upside down mount status.
+  /// Sets device mount inversion mode.
+  void setInversionMode(InversionMode mode) {
+    inversionMode.value = mode;
+    if (mode == InversionMode.inverted) {
+      _applyInversion(true);
+    } else if (mode == InversionMode.normal) {
+      _applyInversion(false);
+    }
+  }
+
+  /// Cycles between Auto -> Inverted -> Normal -> Auto.
+  void cycleInversionMode() {
+    switch (inversionMode.value) {
+      case InversionMode.auto:
+        setInversionMode(InversionMode.inverted);
+        break;
+      case InversionMode.inverted:
+        setInversionMode(InversionMode.normal);
+        break;
+      case InversionMode.normal:
+        setInversionMode(InversionMode.auto);
+        break;
+    }
+  }
+
+  /// Set upside down mount status manually, locking mode out of auto.
+  void setUpsideDown(bool inverted) {
+    setInversionMode(
+      inverted ? InversionMode.inverted : InversionMode.normal,
+    );
+  }
+
+  /// Toggle upside down mount status manually.
   void toggleUpsideDown() {
     setUpsideDown(!isUpsideDown.value);
   }
@@ -362,19 +524,13 @@ class SensorService {
       );
       if (mag < 0.5) return; // Ignore free-fall
 
-      if (autoDetectUpsideDown) {
+      if (inversionMode.value == InversionMode.auto) {
         // Hysteresis: flip to upside-down when Y < -3.5 m/s²
         // flip back to upright when Y > 3.5 m/s²
         if (event.y < -3.5 && !isUpsideDown.value) {
-          isUpsideDown.value = true;
-          if (_hasHeadingSample) {
-            _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
-          }
+          _applyInversion(true);
         } else if (event.y > 3.5 && isUpsideDown.value) {
-          isUpsideDown.value = false;
-          if (_hasHeadingSample) {
-            _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
-          }
+          _applyInversion(false);
         }
       }
 

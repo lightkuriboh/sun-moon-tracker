@@ -73,9 +73,11 @@ class _ARCameraViewState extends State<ARCameraView> {
   bool _show3DCompass = true;
   bool _expand3DCompass = false;
   bool _isUpsideDown = false;
+  InversionMode _inversionMode = InversionMode.auto;
 
   VoidCallback? _sensorListener;
   VoidCallback? _upsideDownListener;
+  VoidCallback? _inversionModeListener;
 
   @override
   void initState() {
@@ -117,6 +119,8 @@ class _ARCameraViewState extends State<ARCameraView> {
     final sensorService = SensorService();
     sensorService.start();
     _isUpsideDown = sensorService.isUpsideDown.value;
+    _inversionMode = sensorService.inversionMode.value;
+
     _upsideDownListener = () {
       if (mounted) {
         setState(() {
@@ -125,6 +129,15 @@ class _ARCameraViewState extends State<ARCameraView> {
       }
     };
     sensorService.isUpsideDown.addListener(_upsideDownListener!);
+
+    _inversionModeListener = () {
+      if (mounted) {
+        setState(() {
+          _inversionMode = sensorService.inversionMode.value;
+        });
+      }
+    };
+    sensorService.inversionMode.addListener(_inversionModeListener!);
 
     _sensorListener = () {
       if (!_isDragging && mounted) {
@@ -142,11 +155,14 @@ class _ARCameraViewState extends State<ARCameraView> {
 
   @override
   void dispose() {
+    final sensorService = SensorService();
     if (_upsideDownListener != null) {
-      SensorService().isUpsideDown.removeListener(_upsideDownListener!);
+      sensorService.isUpsideDown.removeListener(_upsideDownListener!);
+    }
+    if (_inversionModeListener != null) {
+      sensorService.inversionMode.removeListener(_inversionModeListener!);
     }
     if (_sensorListener != null) {
-      final sensorService = SensorService();
       sensorService.heading.removeListener(_sensorListener!);
       sensorService.pitch.removeListener(_sensorListener!);
       sensorService.roll.removeListener(_sensorListener!);
@@ -251,12 +267,16 @@ class _ARCameraViewState extends State<ARCameraView> {
                   },
                 ),
                 _buildARFilterChip(
-                  label: _isUpsideDown ? "🔄 Inverted" : "📱 Normal",
+                  label: _inversionMode == InversionMode.auto
+                      ? (_isUpsideDown ? "🔄 Auto (Inv)" : "📱 Auto")
+                      : (_inversionMode == InversionMode.inverted
+                          ? "🔄 Inverted"
+                          : "📱 Normal"),
                   active: _isUpsideDown,
                   activeColor: const Color(0xFF10B981),
                   onTap: () {
                     final sensorService = SensorService();
-                    sensorService.toggleUpsideDown();
+                    sensorService.cycleInversionMode();
                   },
                 ),
                 if (widget.onOpenConstellationPicker != null)

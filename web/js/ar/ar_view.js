@@ -43,6 +43,16 @@ export class ARView {
         this._prevVelocityP = 0;
         this._prevVelocityR = 0;
         this._recentSpeedH = 0;
+        this._recentSpeedP = 0;
+        this._recentSpeedR = 0;
+        this.spikeConfirmCount = 3;
+        this._spikeCountH = 0;
+        this._candidateSpikeH = 180;
+        this._spikeCountP = 0;
+        this._candidateSpikeP = 10;
+        this._spikeCountR = 0;
+        this._candidateSpikeR = 0;
+        this.isUpsideDown = false;
         this._lastSmoothTime = (typeof performance !== 'undefined') ? performance.now() : Date.now();
         this.compassUnavailable = false; // Section 1.1-D1
 
@@ -214,10 +224,42 @@ export class ARView {
             );
         }
 
+        // Device Pitch & Inversion Detection
+        let devicePitch = 0;
+        const beta = e.beta || 0;
+        const gamma = e.gamma || 0;
+        let isUpsideDownNow = false;
+
+        if (window.orientation === 90 || window.orientation === -90) {
+            // Landscape
+            devicePitch = gamma;
+        } else if (window.orientation === 180 || (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type === 'portrait-secondary')) {
+            // Portrait upside-down
+            isUpsideDownNow = true;
+            devicePitch = -(beta + 90);
+        } else {
+            // Portrait: looking straight ahead is beta = 90.
+            // Tilt up toward zenith: beta > 90, or pitch = beta - 90
+            devicePitch = beta - 90;
+        }
+
+        if (this.isUpsideDown !== isUpsideDownNow) {
+            this.isUpsideDown = isUpsideDownNow;
+            this.heading = (this.heading + 180) % 360;
+            this.targetHeading = (this.targetHeading + 180) % 360;
+            this._prevRawHeading = (this._prevRawHeading + 180) % 360;
+            this._candidateSpikeH = (this._candidateSpikeH + 180) % 360;
+            this._spikeCountH = 0;
+            this._prevVelocityH = 0;
+        }
+
         if (compassHeading !== null) {
             this.compassUnavailable = false;
             // Apply manual calibration offset
             compassHeading = (compassHeading + this.calibrationOffset + 360) % 360;
+            if (this.isUpsideDown) {
+                compassHeading = (compassHeading + 180) % 360;
+            }
 
             if (!this._compassInitialized) {
                 // Snap immediately on the very first valid reading so the overlay
@@ -225,32 +267,11 @@ export class ARView {
                 this.heading = compassHeading;
                 this.targetHeading = compassHeading;
                 this._prevRawHeading = compassHeading;
+                this._candidateSpikeH = compassHeading;
                 this._compassInitialized = true;
             } else {
                 this.targetHeading = compassHeading;
             }
-        }
-
-        // Device Pitch: Beta is front-to-back tilt (-180 to 180).
-        // When holding phone upright (portrait), beta ~ 90 means looking at horizon.
-        // Tilting phone up to sky makes beta > 90 or beta flips.
-        let devicePitch = 0;
-        const beta = e.beta || 0;
-        const gamma = e.gamma || 0;
-
-        if (window.orientation === 90 || window.orientation === -90) {
-            // Landscape
-            devicePitch = gamma;
-        } else if (window.orientation === 180 || (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type === 'portrait-secondary')) {
-            // Portrait upside-down
-            devicePitch = -(beta + 90);
-            if (compassHeading !== null) {
-                compassHeading = (compassHeading + 180) % 360;
-            }
-        } else {
-            // Portrait: looking straight ahead is beta = 90.
-            // Tilt up toward zenith: beta > 90, or pitch = beta - 90
-            devicePitch = beta - 90;
         }
 
         this.targetPitch = Math.max(-85, Math.min(85, devicePitch));
@@ -269,52 +290,125 @@ export class ARView {
         while (dRawH > 180) dRawH -= 360;
         while (dRawH < -180) dRawH += 360;
 
-        let filteredTargetH = this.targetHeading;
-        if (Math.abs(dRawH) > this.spikeRejectThreshold) {
-            filteredTargetH = this._prevRawHeading;
-        }
-
-        let filteredTargetP = this.targetPitch;
-        if (Math.abs(this.targetPitch - this._prevRawPitch) > this.spikeRejectThreshold) {
-            filteredTargetP = this._prevRawPitch;
-        }
-
-        let filteredTargetR = this.targetRoll;
-        if (Math.abs(this.targetRoll - this._prevRawRoll) > this.spikeRejectThreshold) {
-            filteredTargetR = this._prevRawRoll;
-        }
+        const dRawP = this.targetPitch - this._prevRawPitch;
+        const dRawR = this.targetRoll - this._prevRawRoll;
 
         const instantSpeedH = Math.abs(dRawH) / dt;
+        const instantSpeedP = Math.abs(dRawP) / dt;
+        const instantSpeedR = Math.abs(dRawR) / dt;
+
         this._recentSpeedH = this._recentSpeedH * 0.8 + instantSpeedH * 0.2;
-        const speedNorm = Math.min(1.0, Math.max(0.0, this._recentSpeedH / 5.0));
-        const deadband = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNorm;
+        this._recentSpeedP = this._recentSpeedP * 0.8 + instantSpeedP * 0.2;
+        this._recentSpeedR = this._recentSpeedR * 0.8 + instantSpeedR * 0.2;
+
+        // Heading spike rejection with re-acquisition
+        let filteredTargetH = this.targetHeading;
+        if (Math.abs(dRawH) > this.spikeRejectThreshold) {
+            let dCandH = this.targetHeading - this._candidateSpikeH;
+            while (dCandH > 180) dCandH -= 360;
+            while (dCandH < -180) dCandH += 360;
+
+            if (this._spikeCountH > 0 && Math.abs(dCandH) < 10.0) {
+                this._spikeCountH++;
+            } else {
+                this._spikeCountH = 1;
+                this._candidateSpikeH = this.targetHeading;
+            }
+
+            if (this._spikeCountH >= this.spikeConfirmCount) {
+                filteredTargetH = this.targetHeading;
+                this._prevRawHeading = this.targetHeading;
+                this._spikeCountH = 0;
+            } else {
+                filteredTargetH = this._prevRawHeading;
+            }
+        } else {
+            this._spikeCountH = 0;
+            this._prevRawHeading = this.targetHeading;
+        }
+
+        // Pitch spike rejection with re-acquisition
+        let filteredTargetP = this.targetPitch;
+        if (Math.abs(dRawP) > this.spikeRejectThreshold) {
+            const dCandP = Math.abs(this.targetPitch - this._candidateSpikeP);
+            if (this._spikeCountP > 0 && dCandP < 10.0) {
+                this._spikeCountP++;
+            } else {
+                this._spikeCountP = 1;
+                this._candidateSpikeP = this.targetPitch;
+            }
+
+            if (this._spikeCountP >= this.spikeConfirmCount) {
+                filteredTargetP = this.targetPitch;
+                this._prevRawPitch = this.targetPitch;
+                this._spikeCountP = 0;
+            } else {
+                filteredTargetP = this._prevRawPitch;
+            }
+        } else {
+            this._spikeCountP = 0;
+            this._prevRawPitch = this.targetPitch;
+        }
+
+        // Roll spike rejection with re-acquisition
+        let filteredTargetR = this.targetRoll;
+        if (Math.abs(dRawR) > this.spikeRejectThreshold) {
+            const dCandR = Math.abs(this.targetRoll - this._candidateSpikeR);
+            if (this._spikeCountR > 0 && dCandR < 10.0) {
+                this._spikeCountR++;
+            } else {
+                this._spikeCountR = 1;
+                this._candidateSpikeR = this.targetRoll;
+            }
+
+            if (this._spikeCountR >= this.spikeConfirmCount) {
+                filteredTargetR = this.targetRoll;
+                this._prevRawRoll = this.targetRoll;
+                this._spikeCountR = 0;
+            } else {
+                filteredTargetR = this._prevRawRoll;
+            }
+        } else {
+            this._spikeCountR = 0;
+            this._prevRawRoll = this.targetRoll;
+        }
+
+        // Per-axis Adaptive Deadband
+        const speedNormH = Math.min(1.0, Math.max(0.0, this._recentSpeedH / 5.0));
+        const speedNormP = Math.min(1.0, Math.max(0.0, this._recentSpeedP / 5.0));
+        const speedNormR = Math.min(1.0, Math.max(0.0, this._recentSpeedR / 5.0));
+
+        const deadbandH = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNormH;
+        const deadbandP = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNormP;
+        const deadbandR = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNormR;
 
         let dSmoothedH = filteredTargetH - this.heading;
         while (dSmoothedH > 180) dSmoothedH -= 360;
         while (dSmoothedH < -180) dSmoothedH += 360;
 
-        if (Math.abs(dSmoothedH) < deadband) {
+        if (Math.abs(dSmoothedH) < deadbandH) {
             filteredTargetH = this.heading;
             dSmoothedH = 0;
         }
-        if (Math.abs(filteredTargetP - this.pitch) < deadband) {
+        if (Math.abs(filteredTargetP - this.pitch) < deadbandP) {
             filteredTargetP = this.pitch;
         }
-        if (Math.abs(filteredTargetR - this.roll) < deadband) {
+        if (Math.abs(filteredTargetR - this.roll) < deadbandR) {
             filteredTargetR = this.roll;
         }
 
-        this._prevRawHeading = filteredTargetH;
-        this._prevRawPitch = filteredTargetP;
-        this._prevRawRoll = filteredTargetR;
+        // Stage 2: Adaptive EMA per-axis
+        const tH = Math.min(1.0, Math.max(0.0, (this._recentSpeedH - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
+        const tP = Math.min(1.0, Math.max(0.0, (this._recentSpeedP - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
+        const tR = Math.min(1.0, Math.max(0.0, (this._recentSpeedR - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
 
-        // Stage 2: Adaptive EMA
-        const t = Math.min(1.0, Math.max(0.0, (this._recentSpeedH - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
-        const alpha = this.alphaMin + (this.alphaMax - this.alphaMin) * t;
+        const alphaH = this.alphaMin + (this.alphaMax - this.alphaMin) * tH;
+        const alphaP = this.alphaMin + (this.alphaMax - this.alphaMin) * tP;
+        const alphaR = this.alphaMin + (this.alphaMax - this.alphaMin) * tR;
 
-        let velH = dSmoothedH * alpha;
-        let velP = (filteredTargetP - this.pitch) * alpha;
-        let velR = (filteredTargetR - this.roll) * alpha;
+        let velH = dSmoothedH * alphaH;
+        let velP = (filteredTargetP - this.pitch) * alphaP;
+        let velR = (filteredTargetR - this.roll) * alphaR;
 
         // Stage 3: Velocity Damping (overshoot prevention)
         if (this._prevVelocityH !== 0 && (velH > 0) !== (this._prevVelocityH > 0)) {
