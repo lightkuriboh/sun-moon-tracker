@@ -101,6 +101,8 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   bool _showSun = true;
   bool _showMoon = true;
   bool _showMilkyWay = true;
+  MilkyWayDisplayMode _milkyWayMode = MilkyWayDisplayMode.virtual;
+  double _milkyWayOpacity = 0.65;
   bool _showConstellations = true;
   bool _showMeteors = true;
 
@@ -487,12 +489,24 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                         if (FeatureGateService().isEnabled('milky_way')) ...[
                           const SizedBox(width: 6),
                           _buildFilterPill(
-                            label: l10n?.filterMilkyWay ?? "🌌 Milky Way",
+                            label: _showMilkyWay
+                                ? (_milkyWayMode == MilkyWayDisplayMode.virtual
+                                    ? "${l10n?.filterMilkyWay ?? '🌌 Milky Way'} (Virtual)"
+                                    : "${l10n?.filterMilkyWay ?? '🌌 Milky Way'} (Line)")
+                                : (l10n?.filterMilkyWay ?? "🌌 Milky Way"),
                             isSelected: _showMilkyWay,
                             activeColor: const Color(0xFFA855F7),
                             onTap: () {
                               setState(() {
-                                _showMilkyWay = !_showMilkyWay;
+                                if (!_showMilkyWay) {
+                                  _showMilkyWay = true;
+                                  _milkyWayMode = MilkyWayDisplayMode.virtual;
+                                } else if (_milkyWayMode == MilkyWayDisplayMode.virtual) {
+                                  _milkyWayMode = MilkyWayDisplayMode.line;
+                                } else {
+                                  _showMilkyWay = false;
+                                  _milkyWayMode = MilkyWayDisplayMode.virtual;
+                                }
                               });
                             },
                           ),
@@ -594,6 +608,18 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   onToggleMilkyWay: (val) {
                     setState(() {
                       _showMilkyWay = val;
+                    });
+                  },
+                  milkyWayMode: _milkyWayMode,
+                  milkyWayOpacity: _milkyWayOpacity,
+                  onMilkyWayModeChanged: (mode) {
+                    setState(() {
+                      _milkyWayMode = mode;
+                    });
+                  },
+                  onMilkyWayOpacityChanged: (opacity) {
+                    setState(() {
+                      _milkyWayOpacity = opacity;
                     });
                   },
                   onToggleConstellations: (val) {

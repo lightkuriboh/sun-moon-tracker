@@ -222,3 +222,11 @@ class ConstellationData {
   });
 }
 
+/// Display mode for the Milky Way on AR screen:
+/// - [virtual]: realistic photographic celestial image with actual opacity and starry glow.
+/// - [line]: purple vector galactic spine outline.
+enum MilkyWayDisplayMode {
+  virtual,
+  line,
+}
+

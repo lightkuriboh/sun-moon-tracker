@@ -125,5 +125,11 @@ void main() {
       expect(mw.isCoreAboveHorizon, isTrue);
       expect(mw.planePoints.length, 1);
     });
+
+    test('MilkyWayDisplayMode supports virtual and line modes', () {
+      expect(MilkyWayDisplayMode.values, contains(MilkyWayDisplayMode.virtual));
+      expect(MilkyWayDisplayMode.values, contains(MilkyWayDisplayMode.line));
+      expect(MilkyWayDisplayMode.values.length, 2);
+    });
   });
 }

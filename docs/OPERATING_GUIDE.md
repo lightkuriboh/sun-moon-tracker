@@ -150,11 +150,15 @@ LandscapeHelper includes a Web App Manifest (`manifest.webmanifest`) and Service
    - When the Sun and Moon traverse similar azimuth/altitude corridors (e.g. around equinoxes/new moon), their trajectory lines, timestamps, and body discs can overlap.
    - Use the **Quick Filter Bar** (`☀️🌙 Both`, `☀️ Sun Only`, `🌙 Moon Only`) or the **AR HUD Chips** to isolate either trajectory.
    - Toggling off a celestial body completely hides its 3D AR trajectory curve, current disc, and dims its 2D overhead dial representation.
-4. **24-Hour Time Scrubber**:
+4. **Milky Way Display Modes & Opacity**:
+   - The AR Sky View declutters the center viewfinder by removing intrusive reticles, allowing an unobstructed astrophotography composition.
+   - Tap the Milky Way mode chip to switch between **🌌 Virtual** (photographic celestial panorama rendered with realistic opacity and interstellar dust lanes) and **🟣 Purple Line** (clean vector galactic spine).
+   - In Virtual mode, tap the opacity chip (`✨ 65%`) to cycle brightness from subtle (35%) to vivid (100%) against live camera feeds.
+5. **24-Hour Time Scrubber**:
    - Drag the slider from left ($00:00$) to right ($24:00$).
    - Watch the active celestial bodies move continuously along their celestial arcs.
    - Tap **▶️ Play 24h** to run an automated timelapse preview.
-5. **View Switching**:
+6. **View Switching**:
    - **AR Sky View**: Visual 3D camera projection with floating HUD filter chips.
    - **Ephemeris Times**: High-density numerical cards (Sunrise, Sunset, Golden Hours, Blue Hours, Moon Phase %, Twilights).
    - **360° Solar Dial**: Overhead 2D circular compass rose showing angles of rising and setting, selectively rendering enabled bodies.
@@ -390,7 +394,7 @@ flutter test test/ar_projection_test.dart
 * `timeline_scrubber_test.dart`: Simulates user drag gestures on the time scrubber slider, verifies play/pause button state toggles, and tests the "Now" snap button.
 * `ephemeris_cards_test.dart`: Tests rendering of solar times, golden/blue hours, custom moon phase painter, and twilight tables.
 * `celestial_dial_test.dart`: Validates the 2D overhead solar rose CustomPainter and cardinal legend markers.
-* `ar_projection_test.dart`: Tests `ARCameraView` custom paint overlays, compass reticle needle, Milky Way gradient band, meteor shower overlays, and pan drag gestures.
+* `ar_projection_test.dart`: Tests `ARCameraView` custom paint overlays, Virtual textured Milky Way projection with opacity adjustment, Purple Line mode toggle, meteor shower overlays, and pan drag gestures.
 
 ---
 

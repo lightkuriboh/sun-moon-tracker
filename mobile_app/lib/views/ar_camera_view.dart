@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
 import '../models/ephemeris_models.dart';
 import '../models/meteor_shower.dart';
@@ -24,9 +26,13 @@ class ARCameraView extends StatefulWidget {
   final bool showConstellations;
   final bool showMeteors;
   final bool showGrid;
+  final MilkyWayDisplayMode milkyWayMode;
+  final double milkyWayOpacity;
   final ValueChanged<bool>? onToggleSun;
   final ValueChanged<bool>? onToggleMoon;
   final ValueChanged<bool>? onToggleMilkyWay;
+  final ValueChanged<MilkyWayDisplayMode>? onMilkyWayModeChanged;
+  final ValueChanged<double>? onMilkyWayOpacityChanged;
   final ValueChanged<bool>? onToggleConstellations;
   final ValueChanged<bool>? onToggleMeteors;
   final VoidCallback? onOpenConstellationPicker;
@@ -49,9 +55,13 @@ class ARCameraView extends StatefulWidget {
     this.showConstellations = true,
     this.showMeteors = true,
     this.showGrid = true,
+    this.milkyWayMode = MilkyWayDisplayMode.virtual,
+    this.milkyWayOpacity = 0.65,
     this.onToggleSun,
     this.onToggleMoon,
     this.onToggleMilkyWay,
+    this.onMilkyWayModeChanged,
+    this.onMilkyWayOpacityChanged,
     this.onToggleConstellations,
     this.onToggleMeteors,
     this.onOpenConstellationPicker,
@@ -64,6 +74,7 @@ class ARCameraView extends StatefulWidget {
 class _ARCameraViewState extends State<ARCameraView> {
   CameraController? _cameraController;
   bool _isCameraReady = false;
+  ui.Image? _milkyWayImage;
 
   // Filtered values (smoothed via low-pass EMA filter)
   double _heading = 180.0; // 0 = N, 90 = E, 180 = S, 270 = W
@@ -84,6 +95,22 @@ class _ARCameraViewState extends State<ARCameraView> {
     super.initState();
     _initCamera();
     _initSensors();
+    _loadMilkyWayImage();
+  }
+
+  Future<void> _loadMilkyWayImage() async {
+    try {
+      final data = await rootBundle.load('assets/images/milky_way.jpg');
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      final frame = await codec.getNextFrame();
+      if (mounted) {
+        setState(() {
+          _milkyWayImage = frame.image;
+        });
+      }
+    } catch (e) {
+      debugPrint("Milky Way asset loading fallback: $e");
+    }
   }
 
   Future<void> _initCamera() async {
@@ -214,6 +241,9 @@ class _ARCameraViewState extends State<ARCameraView> {
               showConstellations: widget.showConstellations,
               showMeteors: widget.showMeteors,
               showGrid: widget.showGrid,
+              milkyWayImage: _milkyWayImage,
+              milkyWayMode: widget.milkyWayMode,
+              milkyWayOpacity: widget.milkyWayOpacity,
             ),
           ),
 
@@ -250,6 +280,34 @@ class _ARCameraViewState extends State<ARCameraView> {
                     widget.onToggleMilkyWay?.call(!widget.showMilkyWay);
                   },
                 ),
+                if (widget.showMilkyWay) ...[
+                  _buildARFilterChip(
+                    label: widget.milkyWayMode == MilkyWayDisplayMode.virtual
+                        ? "🌌 Virtual"
+                        : "🟣 Purple Line",
+                    active: true,
+                    activeColor: widget.milkyWayMode == MilkyWayDisplayMode.virtual
+                        ? const Color(0xFFA855F7)
+                        : const Color(0xFFE879F9),
+                    onTap: () {
+                      final next = widget.milkyWayMode == MilkyWayDisplayMode.virtual
+                          ? MilkyWayDisplayMode.line
+                          : MilkyWayDisplayMode.virtual;
+                      widget.onMilkyWayModeChanged?.call(next);
+                    },
+                  ),
+                  if (widget.milkyWayMode == MilkyWayDisplayMode.virtual)
+                    _buildARFilterChip(
+                      label: "✨ ${(widget.milkyWayOpacity * 100).round()}%",
+                      active: true,
+                      activeColor: const Color(0xFF38BDF8),
+                      onTap: () {
+                        double next = widget.milkyWayOpacity + 0.25;
+                        if (next > 1.05) next = 0.35;
+                        widget.onMilkyWayOpacityChanged?.call(next);
+                      },
+                    ),
+                ],
                 _buildARFilterChip(
                   label: "✨ Stars",
                   active: widget.showConstellations,
@@ -475,6 +533,9 @@ class AROverlayPainter extends CustomPainter {
   final bool showConstellations;
   final bool showMeteors;
   final bool showGrid;
+  final ui.Image? milkyWayImage;
+  final MilkyWayDisplayMode milkyWayMode;
+  final double milkyWayOpacity;
 
   static const double fovH = 65.0; // Horizontal field of view in degrees
 
@@ -503,6 +564,9 @@ class AROverlayPainter extends CustomPainter {
     this.showConstellations = true,
     this.showMeteors = true,
     required this.showGrid,
+    this.milkyWayImage,
+    this.milkyWayMode = MilkyWayDisplayMode.virtual,
+    this.milkyWayOpacity = 0.65,
   }) {
     final hR = heading * math.pi / 180.0;
     final pR = pitch * math.pi / 180.0;
@@ -594,7 +658,11 @@ class AROverlayPainter extends CustomPainter {
     }
 
     if (showMilkyWay && milkyWay != null) {
-      _drawMilkyWayArch(canvas, size, milkyWay!.planePoints);
+      if (milkyWayMode == MilkyWayDisplayMode.virtual) {
+        _drawMilkyWayVirtual(canvas, size, milkyWay!.planePoints, milkyWay!.corePosition);
+      } else {
+        _drawMilkyWayArch(canvas, size, milkyWay!.planePoints);
+      }
       _drawGalacticCore(canvas, size, milkyWay!.corePosition);
     }
 
@@ -605,8 +673,6 @@ class AROverlayPainter extends CustomPainter {
     if (showMeteors && meteorShowers != null) {
       _drawMeteorShowers(canvas, size, meteorShowers!);
     }
-
-    _drawReticle(canvas, size);
   }
 
   void _drawConstellations(Canvas canvas, Size size, List<ConstellationData> constellations) {
@@ -727,6 +793,138 @@ class AROverlayPainter extends CustomPainter {
         );
         tp.paint(canvas, Offset(pillRect.left + 6, pillRect.top + 3));
       }
+    }
+  }
+
+  void _drawMilkyWayVirtual(
+    Canvas canvas,
+    Size size,
+    List<TrajectoryPointData> points,
+    CelestialPosition core,
+  ) {
+    if (points.isEmpty) return;
+
+    final opacity = milkyWayOpacity.clamp(0.05, 1.0);
+
+    // 1. If real photographic texture is available, project the image along the galactic arch
+    if (milkyWayImage != null) {
+      final img = milkyWayImage!;
+      final imgW = img.width.toDouble();
+      final imgH = img.height.toDouble();
+
+      for (int i = 0; i < points.length - 1; i++) {
+        final pt1 = points[i];
+        final pt2 = points[i + 1];
+
+        final p1 = _project(pt1.azimuth, pt1.altitude, size);
+        final p2 = _project(pt2.azimuth, pt2.altitude, size);
+
+        if (p1 == null || p2 == null) continue;
+        final dir = p2 - p1;
+        final dist = dir.distance;
+        if (dist > size.width * 0.55 || dist < 0.5) continue; // Screen edge wrap guard
+
+        final angle = math.atan2(dir.dy, dir.dx);
+        final mid = Offset((p1.dx + p2.dx) / 2.0, (p1.dy + p2.dy) / 2.0);
+
+        // Distance from current slice to galactic core (Sagittarius A* at l = 0 / 360)
+        final lDeg = (i * 5.0) % 360.0;
+        final distToCore = math.min(lDeg, 360.0 - lDeg);
+
+        // Galactic bulge is broader near core (~28° of sky) and narrower at anticenter (~16°)
+        final coreWeight = (1.0 - (distToCore / 90.0).clamp(0.0, 1.0));
+        final bandDeg = 16.0 + 12.0 * coreWeight;
+        final halfWidthPx = (bandDeg / fovH) * size.width * 0.5;
+
+        // Texture slice mapped along galactic longitude (with bulge centered at ~38% of image)
+        final u1 = ((lDeg / 360.0 + 0.38) % 1.0) * imgW;
+        final u2 = (((lDeg + 5.0) / 360.0 + 0.38) % 1.0) * imgW;
+        double sliceW = (u2 - u1).abs();
+        if (sliceW < 1.0 || sliceW > imgW * 0.2) {
+          sliceW = (5.0 / 360.0) * imgW;
+        }
+
+        final srcRect = Rect.fromLTWH(
+          u1.clamp(0.0, imgW - sliceW),
+          0.0,
+          sliceW.clamp(1.0, imgW),
+          imgH,
+        );
+
+        final dstRect = Rect.fromCenter(
+          center: Offset.zero,
+          width: dist * 1.25,
+          height: halfWidthPx * 2.2,
+        );
+
+        canvas.save();
+        canvas.translate(mid.dx, mid.dy);
+        canvas.rotate(angle);
+
+        // Paint textured celestial slice with realistic additive screen blend
+        final imgPaint = Paint()
+          ..color = Colors.white.withValues(alpha: opacity)
+          ..blendMode = BlendMode.screen
+          ..filterQuality = FilterQuality.medium;
+
+        canvas.drawImageRect(img, srcRect, dstRect, imgPaint);
+        canvas.restore();
+      }
+    }
+
+    // 2. Continuous celestial ambient glow & interstellar dust lanes (ensures smooth seamless blending)
+    final nebulaGlowPaint = Paint()
+      ..color = const Color(0xFF8B5CF6).withValues(alpha: opacity * 0.28)
+      ..strokeWidth = 36.0
+      ..style = PaintingStyle.stroke
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
+
+    final dustLanePaint = Paint()
+      ..color = const Color(0xFF38BDF8).withValues(alpha: opacity * 0.18)
+      ..strokeWidth = 14.0
+      ..style = PaintingStyle.stroke
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
+
+    final coreGlowPaint = Paint()
+      ..color = const Color(0xFFFFD166).withValues(alpha: opacity * 0.32)
+      ..strokeWidth = 8.0
+      ..style = PaintingStyle.stroke
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+
+    Offset? prevP;
+    for (int i = 0; i < points.length; i++) {
+      final p = _project(points[i].azimuth, points[i].altitude, size);
+      if (p != null) {
+        if (prevP != null && (p - prevP).distance < size.width * 0.5) {
+          canvas.drawLine(prevP, p, nebulaGlowPaint);
+          canvas.drawLine(prevP, p, dustLanePaint);
+
+          final lDeg = (i * 5.0) % 360.0;
+          final distToCore = math.min(lDeg, 360.0 - lDeg);
+          if (distToCore <= 40.0) {
+            canvas.drawLine(prevP, p, coreGlowPaint);
+          }
+        }
+        prevP = p;
+      } else {
+        prevP = null;
+      }
+    }
+
+    // 3. Prominent Galactic Bulge halo at Sagittarius A* (Galactic Center)
+    final coreP = _project(core.azimuth, core.altitude, size);
+    if (coreP != null) {
+      final bulgePaint = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFFE082).withValues(alpha: opacity * 0.55),
+            const Color(0xFFA855F7).withValues(alpha: opacity * 0.35),
+            const Color(0xFF38BDF8).withValues(alpha: opacity * 0.15),
+            const Color(0x00000000),
+          ],
+          stops: const [0.0, 0.35, 0.65, 1.0],
+        ).createShader(Rect.fromCircle(center: coreP, radius: 55));
+      canvas.drawCircle(coreP, 55, bulgePaint);
     }
   }
 
@@ -1246,93 +1444,6 @@ class AROverlayPainter extends CustomPainter {
     }
   }
 
-  void _drawReticle(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    const radius = 28.0;
-
-    // Outer compass ring
-    final ringPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.25)
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke;
-    canvas.drawCircle(center, radius, ringPaint);
-
-    // North indicator needle (pointing to magnetic North relative to camera heading)
-    final northAngle = -heading * math.pi / 180.0;
-    final needleTip = Offset(
-      center.dx + math.sin(northAngle) * (radius - 2),
-      center.dy - math.cos(northAngle) * (radius - 2),
-    );
-    final needleBase1 = Offset(
-      center.dx + math.sin(northAngle + 2.5) * 5.0,
-      center.dy - math.cos(northAngle + 2.5) * 5.0,
-    );
-    final needleBase2 = Offset(
-      center.dx + math.sin(northAngle - 2.5) * 5.0,
-      center.dy - math.cos(northAngle - 2.5) * 5.0,
-    );
-    final needlePath = Path()
-      ..moveTo(needleTip.dx, needleTip.dy)
-      ..lineTo(needleBase1.dx, needleBase1.dy)
-      ..lineTo(needleBase2.dx, needleBase2.dy)
-      ..close();
-    canvas.drawPath(needlePath, Paint()..color = const Color(0xFFF43F5E));
-
-    // Cardinal indicators (N, E, S, W) rotated along ring
-    final cardinals = [
-      ('N', 0.0, const Color(0xFFF43F5E)),
-      ('E', 90.0, Colors.white70),
-      ('S', 180.0, const Color(0xFFFFB703)),
-      ('W', 270.0, Colors.white70),
-    ];
-    for (final cd in cardinals) {
-      final angle = (cd.$2 - heading) * math.pi / 180.0;
-      final lx = center.dx + math.sin(angle) * (radius + 9);
-      final ly = center.dy - math.cos(angle) * (radius + 9);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: cd.$1,
-          style: TextStyle(
-            color: cd.$3,
-            fontSize: 9,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(lx - tp.width / 2, ly - tp.height / 2));
-    }
-
-    // Inner crosshair ticks
-    final tickPaint = Paint()
-      ..color = Colors.white30
-      ..strokeWidth = 1.0;
-    canvas.drawLine(Offset(center.dx - 6, center.dy), Offset(center.dx + 6, center.dy), tickPaint);
-    canvas.drawLine(Offset(center.dx, center.dy - 6), Offset(center.dx, center.dy + 6), tickPaint);
-
-    // Numeric heading readout below compass
-    final cardinalName = _cardinalFromHeading(heading);
-    final headingTp = TextPainter(
-      text: TextSpan(
-        text: '${heading.round()}° $cardinalName',
-        style: const TextStyle(
-          color: Colors.white70,
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          shadows: [Shadow(color: Colors.black, blurRadius: 4)],
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    headingTp.paint(canvas, Offset(center.dx - headingTp.width / 2, center.dy + radius + 14));
-  }
-
-  static String _cardinalFromHeading(double h) {
-    const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
-    final idx = ((h + 11.25) % 360.0 / 22.5).floor() % 16;
-    return dirs[idx];
-  }
-
   @override
   bool shouldRepaint(covariant AROverlayPainter oldDelegate) {
     return oldDelegate.heading != heading ||
@@ -1341,8 +1452,12 @@ class AROverlayPainter extends CustomPainter {
         oldDelegate.showSun != showSun ||
         oldDelegate.showMoon != showMoon ||
         oldDelegate.showMilkyWay != showMilkyWay ||
+        oldDelegate.milkyWayMode != milkyWayMode ||
+        oldDelegate.milkyWayOpacity != milkyWayOpacity ||
+        oldDelegate.milkyWayImage != milkyWayImage ||
         oldDelegate.showConstellations != showConstellations ||
         oldDelegate.showMeteors != showMeteors ||
+        oldDelegate.showGrid != showGrid ||
         oldDelegate.milkyWay != milkyWay ||
         oldDelegate.constellations != constellations ||
         oldDelegate.meteorShowers != meteorShowers ||
