@@ -25,7 +25,8 @@ This guide details how to build, configure, operate, and troubleshoot **Landscap
    - [Running C++ Core Unit Tests](#52-running-c-core-unit-tests)
    - [Running Web PWA Unit Tests (Node.js & In-Browser)](#53-running-web-pwa-unit-tests-nodejs--in-browser)
    - [Running Flutter Mobile App Unit & Widget Tests](#54-running-flutter-mobile-app-unit--widget-tests)
-   - [Automated Testing in CI/CD](#55-automated-testing-in-cicd)
+   - [Code Coverage Generation & Inspection Guide](#55-code-coverage-generation--inspection-guide)
+   - [Automated Testing in CI/CD](#56-automated-testing-in-cicd)
 6. [Field Calibration & Photographic Operations](#6-field-calibration--photographic-operations)
    - [Compass Sensor Calibration in the Field](#61-compass-sensor-calibration-in-the-field)
    - [Magnetic Declination Correction](#62-magnetic-declination-correction)
@@ -356,7 +357,7 @@ This runs the full suite in the active browser engine, displaying visual pass/fa
 ### 5.4 Running Flutter Mobile App Unit & Widget Tests
 
 ```bash
-cd /Users/phamngochieu/workspace/personal_projects/landscape_helper/mobile_app
+cd mobile_app
 
 # 1. Verify code formatting and lint rules (must report 0 issues)
 flutter analyze
@@ -367,6 +368,11 @@ flutter test
 # 3. Run a specific test file
 flutter test test/models_test.dart
 flutter test test/engine_test.dart
+flutter test test/sensor_service_test.dart
+flutter test test/feature_gate_service_test.dart
+flutter test test/i18n_test.dart
+flutter test test/field_kit_test.dart
+flutter test test/meteor_shower_test.dart
 flutter test test/timeline_scrubber_test.dart
 flutter test test/ephemeris_cards_test.dart
 flutter test test/celestial_dial_test.dart
@@ -376,14 +382,78 @@ flutter test test/ar_projection_test.dart
 **Coverage**:
 * `models_test.dart`: Validates immutability, data types, and value retention across all models.
 * `engine_test.dart`: Validates `LandscapeEngineBridge` calculations and pure Dart fallback parity.
+* `sensor_service_test.dart`: Validates 3-stage adaptive sensor smoothing filter (jitter gate, adaptive EMA, velocity damping) and subscription ref-counting.
+* `feature_gate_service_test.dart`: Validates feature registry loading, enable/disable checks, and reactive listener streams.
+* `i18n_test.dart`: Validates 5-language localization completeness (`en`, `zh-TW`, `zh-CN`, `vi`, `ja`).
+* `field_kit_test.dart`: Validates 7 photography and outdoor tools (FOV, Focus Stacking, Night Exposure NPF/500, ND Filter, Moon Size, Sun Terrain, Distance & Bearing).
+* `meteor_shower_test.dart`: Validates 12 major annual meteor showers, radiant horizontal coordinates, and moon illumination rate attenuation.
 * `timeline_scrubber_test.dart`: Simulates user drag gestures on the time scrubber slider, verifies play/pause button state toggles, and tests the "Now" snap button.
 * `ephemeris_cards_test.dart`: Tests rendering of solar times, golden/blue hours, custom moon phase painter, and twilight tables.
 * `celestial_dial_test.dart`: Validates the 2D overhead solar rose CustomPainter and cardinal legend markers.
-* `ar_projection_test.dart`: Tests `ARCameraView` custom paint overlays and pan drag gestures.
+* `ar_projection_test.dart`: Tests `ARCameraView` custom paint overlays, compass reticle needle, Milky Way gradient band, meteor shower overlays, and pan drag gestures.
 
 ---
 
-### 5.5 Automated Testing in CI/CD
+### 5.5 Code Coverage Generation & Inspection Guide
+
+LandscapeHelper enforces a **$\ge 90\%$ test coverage requirement** for all newly added logic, services, and calculation engines.
+
+#### 1. Generating Coverage Data
+Run Flutter tests with the `--coverage` flag:
+
+```bash
+cd mobile_app
+flutter test --coverage
+```
+This generates a standardized LCOV report at `mobile_app/coverage/lcov.info`.
+
+#### 2. Inspecting Code Coverage
+
+##### Option A: Fast Built-in Python Summary (Zero Dependencies)
+Run this command from `mobile_app/` to display exact lines hit, total lines, and percentage per file:
+
+```bash
+python3 -c "
+with open('coverage/lcov.info') as f:
+    files = {}
+    cur = ''
+    found = hit = 0
+    for line in f:
+        line = line.strip()
+        if line.startswith('SF:'):
+            cur = line[3:]
+            found = hit = 0
+        elif line.startswith('DA:'):
+            p = line[3:].split(',')
+            found += 1
+            if int(p[1]) > 0: hit += 1
+        elif line == 'end_of_record':
+            if found > 0:
+                files[cur] = (hit, found, hit / found * 100)
+    print(f'{\"File\":<55} {\"Hit/Total\":<12} {\"Coverage\":<10}')
+    print('-' * 80)
+    for k, (h, t, pct) in sorted(files.items()):
+        status = '✅' if pct >= 90.0 else '⚠️'
+        print(f'{status} {k:<53} {f\"{h}/{t}\":<12} {pct:.1f}%')
+"
+```
+
+##### Option B: HTML Visual Report with `lcov` / `genhtml`
+If `lcov` is installed on your machine (`brew install lcov` or `sudo apt install lcov`):
+
+```bash
+genhtml coverage/lcov.info -o coverage/html
+open coverage/html/index.html   # macOS
+xdg-open coverage/html/index.html  # Linux
+```
+
+#### 3. Continuous Compliance Policy
+- Any new business logic, mathematical algorithm, or state service must include behavior-driven unit tests.
+- Pull requests and local commits must pass `flutter analyze` with 0 issues and achieve $\ge 90\%$ coverage on modified/added components.
+
+---
+
+### 5.6 Automated Testing in CI/CD
 
 To integrate LandscapeHelper into GitHub Actions or GitLab CI, execute `run_tests.sh` in your pipeline configuration:
 

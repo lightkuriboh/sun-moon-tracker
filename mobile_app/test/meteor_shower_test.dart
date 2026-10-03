@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/models/meteor_shower.dart';
 import 'package:mobile_app/engine/engine_ffi.dart';
