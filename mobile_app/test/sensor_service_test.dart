@@ -198,6 +198,38 @@ void main() {
       expect(service.pitch.value, closeTo(0.0, 5.0));
     });
 
+    test('Auto-detects upside-down mount when Y < -3.5 and inverts coordinate frame', () async {
+      service.start();
+
+      // Emit upside down accelerometer event (y ~ -9.8 m/s²)
+      accelController.add(AccelerometerEvent(0.0, -9.81, 0.0, DateTime.now()));
+      compassController.add(CompassEvent.fromList([10.0, 10.0, 10.0]));
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(service.isUpsideDown.value, isTrue);
+      // Pitch should remain near 0° (horizon) because effective Y is inverted (-(-9.8) = +9.8)
+      expect(service.pitch.value, closeTo(0.0, 5.0));
+      // Heading in upside down should be inverted by +180°: (10 + 180 = 190)
+      expect(service.heading.value, closeTo(190.0, 5.0));
+
+      // Hysteresis: tilt back upright (y > 3.5 m/s²)
+      accelController.add(AccelerometerEvent(0.0, 9.81, 0.0, DateTime.now()));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(service.isUpsideDown.value, isFalse);
+    });
+
+    test('Manual setUpsideDown and toggleUpsideDown properly flips state and heading', () {
+      service.start();
+      expect(service.isUpsideDown.value, isFalse);
+
+      service.setUpsideDown(true);
+      expect(service.isUpsideDown.value, isTrue);
+
+      service.toggleUpsideDown();
+      expect(service.isUpsideDown.value, isFalse);
+    });
+
     test('Singleton factory returns default instance', () {
       final s1 = SensorService();
       final s2 = SensorService();

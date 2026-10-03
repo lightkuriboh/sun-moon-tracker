@@ -72,8 +72,10 @@ class _ARCameraViewState extends State<ARCameraView> {
   bool _isDragging = false;
   bool _show3DCompass = true;
   bool _expand3DCompass = false;
+  bool _isUpsideDown = false;
 
   VoidCallback? _sensorListener;
+  VoidCallback? _upsideDownListener;
 
   @override
   void initState() {
@@ -114,6 +116,16 @@ class _ARCameraViewState extends State<ARCameraView> {
   void _initSensors() {
     final sensorService = SensorService();
     sensorService.start();
+    _isUpsideDown = sensorService.isUpsideDown.value;
+    _upsideDownListener = () {
+      if (mounted) {
+        setState(() {
+          _isUpsideDown = sensorService.isUpsideDown.value;
+        });
+      }
+    };
+    sensorService.isUpsideDown.addListener(_upsideDownListener!);
+
     _sensorListener = () {
       if (!_isDragging && mounted) {
         setState(() {
@@ -130,6 +142,9 @@ class _ARCameraViewState extends State<ARCameraView> {
 
   @override
   void dispose() {
+    if (_upsideDownListener != null) {
+      SensorService().isUpsideDown.removeListener(_upsideDownListener!);
+    }
     if (_sensorListener != null) {
       final sensorService = SensorService();
       sensorService.heading.removeListener(_sensorListener!);
@@ -233,6 +248,15 @@ class _ARCameraViewState extends State<ARCameraView> {
                   activeColor: const Color(0xFFF59E0B),
                   onTap: () {
                     widget.onToggleMeteors?.call(!widget.showMeteors);
+                  },
+                ),
+                _buildARFilterChip(
+                  label: _isUpsideDown ? "🔄 Inverted" : "📱 Normal",
+                  active: _isUpsideDown,
+                  activeColor: const Color(0xFF10B981),
+                  onTap: () {
+                    final sensorService = SensorService();
+                    sensorService.toggleUpsideDown();
                   },
                 ),
                 if (widget.onOpenConstellationPicker != null)

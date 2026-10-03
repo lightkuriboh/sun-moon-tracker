@@ -272,6 +272,8 @@ class SensorService {
 
   final ValueNotifier<bool> isSensorActive = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isAvailable = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> isUpsideDown = ValueNotifier<bool>(false);
+  bool autoDetectUpsideDown = true;
 
   StreamSubscription<CompassEvent>? _compassSub;
   StreamSubscription<AccelerometerEvent>? _accelSub;
@@ -289,6 +291,21 @@ class SensorService {
   bool _hasAccelSample = false;
 
   int get subscriberCount => _listenerCount;
+
+  /// Set upside down mount status manually.
+  void setUpsideDown(bool inverted) {
+    if (isUpsideDown.value != inverted) {
+      isUpsideDown.value = inverted;
+      if (_hasHeadingSample) {
+        _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
+      }
+    }
+  }
+
+  /// Toggle upside down mount status.
+  void toggleUpsideDown() {
+    setUpsideDown(!isUpsideDown.value);
+  }
 
   /// Start sensor subscriptions. Increment subscriber count.
   void start() {
@@ -323,7 +340,11 @@ class SensorService {
       _compassSub = compassEvents.listen(
         (CompassEvent event) {
           if (event.heading != null) {
-            _rawTargetHeading = (event.heading! + 360.0) % 360.0;
+            double h = (event.heading! + 360.0) % 360.0;
+            if (isUpsideDown.value) {
+              h = (h + 180.0) % 360.0;
+            }
+            _rawTargetHeading = h;
             _hasHeadingSample = true;
             isAvailable.value = true;
           }
@@ -341,12 +362,32 @@ class SensorService {
       );
       if (mag < 0.5) return; // Ignore free-fall
 
+      if (autoDetectUpsideDown) {
+        // Hysteresis: flip to upside-down when Y < -3.5 m/s²
+        // flip back to upright when Y > 3.5 m/s²
+        if (event.y < -3.5 && !isUpsideDown.value) {
+          isUpsideDown.value = true;
+          if (_hasHeadingSample) {
+            _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
+          }
+        } else if (event.y > 3.5 && isUpsideDown.value) {
+          isUpsideDown.value = false;
+          if (_hasHeadingSample) {
+            _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
+          }
+        }
+      }
+
+      final effY = isUpsideDown.value ? -event.y : event.y;
+      final effX = isUpsideDown.value ? -event.x : event.x;
+      final effZ = event.z;
+
       // AR Camera elevation pitch & roll (portrait camera view)
       // At horizon upright (y ≈ 9.8, z ≈ 0): pitch = 0°
       // Up to zenith (z ≈ -9.8, y ≈ 0): pitch = +90°
       // Down to nadir (z ≈ +9.8, y ≈ 0): pitch = -90°
-      final arPitchDeg = math.atan2(-event.z, event.y) * 180.0 / math.pi;
-      final arRollDeg = math.atan2(event.x, event.y) * 180.0 / math.pi;
+      final arPitchDeg = math.atan2(-effZ, effY) * 180.0 / math.pi;
+      final arRollDeg = math.atan2(effX, effY) * 180.0 / math.pi;
 
       _rawTargetPitch = arPitchDeg.clamp(-85.0, 85.0);
       _rawTargetRoll = arRollDeg.clamp(-90.0, 90.0);
@@ -354,10 +395,10 @@ class SensorService {
       // Compass 3D hemisphere pitch & roll:
       // When phone lies flat face up: event.z ≈ 9.8, y ≈ 0 -> pitch = 0°
       // When lifted upright: event.y ≈ 9.8, z ≈ 0 -> pitch = 90°
-      final c3dPitchDeg = math.atan2(event.y, event.z.abs()) * 180.0 / math.pi;
+      final c3dPitchDeg = math.atan2(effY, effZ.abs()) * 180.0 / math.pi;
       final c3dRollDeg = math.atan2(
-            event.x,
-            math.sqrt(event.y * event.y + event.z * event.z),
+            effX,
+            math.sqrt(effY * effY + effZ * effZ),
           ) *
           180.0 /
           math.pi;

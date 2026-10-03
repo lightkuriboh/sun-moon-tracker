@@ -241,6 +241,12 @@ export class ARView {
         if (window.orientation === 90 || window.orientation === -90) {
             // Landscape
             devicePitch = gamma;
+        } else if (window.orientation === 180 || (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type === 'portrait-secondary')) {
+            // Portrait upside-down
+            devicePitch = -(beta + 90);
+            if (compassHeading !== null) {
+                compassHeading = (compassHeading + 180) % 360;
+            }
         } else {
             // Portrait: looking straight ahead is beta = 90.
             // Tilt up toward zenith: beta > 90, or pitch = beta - 90
