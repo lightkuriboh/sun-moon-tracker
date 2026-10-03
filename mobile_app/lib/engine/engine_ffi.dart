@@ -525,14 +525,89 @@ class LandscapeEngineBridge {
   static CelestialPosition _dartMoonPosition(DateTime d, int h, int min, double utcOffset, double lat, double lon) {
     final jd = _julianDate(d, h, min, utcOffset);
     final deltaD = jd - 2451543.5;
-    final lm = (218.316 + 13.176396 * deltaD) % 360.0;
-    final mm = (134.963 + 13.064993 * deltaD) % 360.0;
-    final dElong = (297.850 + 12.190749 * deltaD) % 360.0;
-    final lonMoon = lm + 6.289 * math.sin(mm * math.pi / 180.0) + 1.274 * math.sin((2 * dElong - mm) * math.pi / 180.0);
-    final eps = 23.439 * math.pi / 180.0;
-    final lambda = lonMoon * math.pi / 180.0;
-    final delta = math.asin(math.sin(eps) * math.sin(lambda));
-    final alpha = math.atan2(math.cos(eps) * math.sin(lambda), math.cos(lambda));
+
+    // Orbital elements of the Moon
+    final n = (125.1228 - 0.0529538083 * deltaD) % 360.0;
+    final i = 5.1454;
+    final w = (318.0634 + 0.1643573223 * deltaD) % 360.0;
+    final a = 60.2666; // in Earth radii
+    final e = 0.054900;
+    final mm = (115.3654 + 13.0649929509 * deltaD) % 360.0;
+
+    // Sun elements at same time
+    final ws = (282.9404 + 4.70935e-5 * deltaD) % 360.0;
+    final ms = (356.0470 + 0.9856002585 * deltaD) % 360.0;
+    final ls = (ms + ws) % 360.0;
+
+    final lm = (mm + w + n) % 360.0;
+    final dElong = (lm - ls) % 360.0;
+    final f = (lm - n) % 360.0;
+
+    final mmRad = mm * math.pi / 180.0;
+    double bigE = mm + (180.0 / math.pi) * e * math.sin(mmRad) * (1.0 + e * math.cos(mmRad));
+    for (int iter = 0; iter < 3; ++iter) {
+      final bigERad = bigE * math.pi / 180.0;
+      bigE = bigE - (bigE - (180.0 / math.pi) * e * math.sin(bigERad) - mm) / (1.0 - e * math.cos(bigERad));
+    }
+    final bigERad = bigE * math.pi / 180.0;
+
+    final xv = a * (math.cos(bigERad) - e);
+    final yv = a * (math.sqrt(1.0 - e * e) * math.sin(bigERad));
+
+    final v = math.atan2(yv, xv) * 180.0 / math.pi;
+    double r = math.sqrt(xv * xv + yv * yv);
+
+    final vRad = v * math.pi / 180.0;
+    final wRad = w * math.pi / 180.0;
+    final nRad = n * math.pi / 180.0;
+    final iRad = i * math.pi / 180.0;
+
+    final xh = r * (math.cos(nRad) * math.cos(vRad + wRad) - math.sin(nRad) * math.sin(vRad + wRad) * math.cos(iRad));
+    final yh = r * (math.sin(nRad) * math.cos(vRad + wRad) + math.cos(nRad) * math.sin(vRad + wRad) * math.cos(iRad));
+    final zh = r * (math.sin(vRad + wRad) * math.sin(iRad));
+
+    double lonecl = math.atan2(yh, xh) * 180.0 / math.pi;
+    double latecl = math.atan2(zh, math.sqrt(xh * xh + yh * yh)) * 180.0 / math.pi;
+
+    final dRad = dElong * math.pi / 180.0;
+    final msRad = ms * math.pi / 180.0;
+    final fRad = f * math.pi / 180.0;
+
+    // 10 Major Perturbations (Evection, Variation, Yearly Equation, etc.)
+    lonecl += -1.274 * math.sin(mmRad - 2.0 * dRad)
+        + 0.658 * math.sin(2.0 * dRad)
+        - 0.186 * math.sin(msRad)
+        - 0.059 * math.sin(2.0 * mmRad - 2.0 * dRad)
+        - 0.057 * math.sin(mmRad - 2.0 * dRad + msRad)
+        + 0.053 * math.sin(mmRad + 2.0 * dRad)
+        + 0.046 * math.sin(2.0 * dRad - msRad)
+        + 0.041 * math.sin(mmRad - msRad)
+        - 0.035 * math.sin(dRad)
+        - 0.031 * math.sin(mmRad + msRad);
+
+    latecl += -0.173 * math.sin(fRad - 2.0 * dRad)
+        - 0.055 * math.sin(mmRad - fRad - 2.0 * dRad)
+        - 0.046 * math.sin(mmRad + fRad - 2.0 * dRad)
+        + 0.033 * math.sin(fRad + 2.0 * dRad)
+        + 0.017 * math.sin(2.0 * mmRad + fRad);
+
+    r += -0.58 * math.cos(mmRad - 2.0 * dRad) - 0.46 * math.cos(2.0 * dRad);
+
+    final loneclRad = lonecl * math.pi / 180.0;
+    final lateclRad = latecl * math.pi / 180.0;
+
+    final xg = r * math.cos(lateclRad) * math.cos(loneclRad);
+    final yg = r * math.cos(lateclRad) * math.sin(loneclRad);
+    final zg = r * math.sin(lateclRad);
+
+    final eps = (23.439291 - 0.0130042 * (deltaD / 36525.0)) * math.pi / 180.0;
+    final xe = xg;
+    final ye = yg * math.cos(eps) - zg * math.sin(eps);
+    final ze = yg * math.sin(eps) + zg * math.cos(eps);
+
+    final alpha = math.atan2(ye, xe);
+    final delta = math.atan2(ze, math.sqrt(xe * xe + ye * ye));
+
     final gmst = (280.46061837 + 360.98564736629 * (jd - 2451545.0)) % 360.0;
     final lst = (gmst + lon) * math.pi / 180.0;
     final hourAngle = lst - alpha;
@@ -543,27 +618,106 @@ class LandscapeEngineBridge {
     final x = math.sin(delta) * math.cos(phi) - math.cos(delta) * math.sin(phi) * math.cos(hourAngle);
     double az = (math.atan2(y, x) * 180.0 / math.pi) % 360.0;
     if (az < 0) az += 360.0;
-    return CelestialPosition(azimuth: az, altitude: alt, distance: 384400.0, isAboveHorizon: alt > -0.583);
+
+    return CelestialPosition(
+      azimuth: az,
+      altitude: alt,
+      distance: r * 6378.137, // Earth radii to km (~384,400 km)
+      isAboveHorizon: alt > -0.583,
+    );
   }
 
   static SolarTimesData _dartSolarTimes(DateTime d, double utcOffset, double lat, double lon) {
-    // Standard approx
+    final jdNoon = _julianDate(d, 12, 0, 0) - (utcOffset / 24.0);
+    final t = (jdNoon - 2451545.0) / 36525.0;
+    final l0 = (280.46646 + 36000.76983 * t + 0.0003032 * t * t) % 360.0;
+    final m = (357.52911 + 35999.05029 * t - 0.0001537 * t * t) % 360.0;
+    final e = 0.016708634 - 0.000042037 * t;
+    double yVal = math.tan((23.439291 / 2.0) * math.pi / 180.0);
+    yVal *= yVal;
+
+    final mRad = m * math.pi / 180.0;
+    final l0Rad = l0 * math.pi / 180.0;
+
+    final eqTimeMin = 4.0 * (180.0 / math.pi) * (yVal * math.sin(2.0 * l0Rad) -
+        2.0 * e * math.sin(mRad) +
+        4.0 * e * yVal * math.sin(mRad) * math.cos(2.0 * l0Rad) -
+        0.5 * yVal * yVal * math.sin(4.0 * l0Rad) -
+        1.25 * e * e * math.sin(2.0 * mRad));
+
+    double solarNoonHours = 12.0 - (lon / 15.0) + utcOffset - (eqTimeMin / 60.0);
+    solarNoonHours = (solarNoonHours % 24.0 + 24.0) % 24.0;
+
+    final c = (1.914602 - 0.004817 * t) * math.sin(mRad) + 0.019993 * math.sin(2.0 * mRad);
+    final lambda = l0 + c;
+    final eps = (23.439291 - 0.0130042 * t) * math.pi / 180.0;
+    final deltaRad = math.asin(math.sin(eps) * math.sin(lambda * math.pi / 180.0));
+    final phiRad = lat * math.pi / 180.0;
+
+    final maxAlt = math.asin((math.sin(phiRad) * math.sin(deltaRad) +
+            math.cos(phiRad) * math.cos(deltaRad)).clamp(-1.0, 1.0)) * 180.0 / math.pi;
+
+    String formatHours(double hours) {
+      if (hours.isNaN || hours.isInfinite) return "--:--";
+      final normH = (hours % 24.0 + 24.0) % 24.0;
+      final h = normH.floor();
+      final min = ((normH - h) * 60).round() % 60;
+      return '${h.toString().padLeft(2, '0')}:${min.toString().padLeft(2, '0')}';
+    }
+
+    (double, double)? calcEvent(double targetAltDeg) {
+      final h0 = targetAltDeg * math.pi / 180.0;
+      final cosH0 = (math.sin(h0) - math.sin(phiRad) * math.sin(deltaRad)) /
+          (math.cos(phiRad) * math.cos(deltaRad));
+      if (cosH0 > 1.0 || cosH0 < -1.0) return null;
+      final h0Deg = math.acos(cosH0.clamp(-1.0, 1.0)) * 180.0 / math.pi;
+      final deltaHours = h0Deg / 15.0;
+      return (solarNoonHours - deltaHours, solarNoonHours + deltaHours);
+    }
+
+    final riseSet = calcEvent(-0.833);
+    final goldenM4 = calcEvent(-4.0);
+    final goldenP6 = calcEvent(6.0);
+    final civil = calcEvent(-6.0);
+    final nautical = calcEvent(-12.0);
+    final astro = calcEvent(-18.0);
+
+    final sunriseStr = riseSet != null ? formatHours(riseSet.$1) : "--:--";
+    final sunsetStr = riseSet != null ? formatHours(riseSet.$2) : "--:--";
+    final noonStr = formatHours(solarNoonHours);
+
+    double dayLen = 0.0;
+    if (riseSet != null) {
+      dayLen = (riseSet.$2 - riseSet.$1) % 24.0;
+      if (dayLen < 0) dayLen += 24.0;
+    } else {
+      dayLen = (maxAlt > -0.833) ? 24.0 : 0.0;
+    }
+
     return SolarTimesData(
-      sunrise: "05:52",
-      sunset: "17:58",
-      solarNoon: "11:55",
-      solarNoonAltitude: 68.2,
-      dayLengthHours: 12.1,
-      goldenHourMorning: "05:32 - 06:14",
-      goldenHourEvening: "17:36 - 18:18",
-      blueHourMorning: "05:12 - 05:32",
-      blueHourEvening: "18:18 - 18:38",
-      civilDawn: "05:32",
-      civilDusk: "18:18",
-      nauticalDawn: "05:08",
-      nauticalDusk: "18:42",
-      astroDawn: "04:44",
-      astroDusk: "19:06",
+      sunrise: sunriseStr,
+      sunset: sunsetStr,
+      solarNoon: noonStr,
+      solarNoonAltitude: (maxAlt * 10).round() / 10.0,
+      dayLengthHours: (dayLen * 10).round() / 10.0,
+      goldenHourMorning: goldenM4 != null && goldenP6 != null
+          ? '${formatHours(goldenM4.$1)} - ${formatHours(goldenP6.$1)}'
+          : "--:--",
+      goldenHourEvening: goldenP6 != null && goldenM4 != null
+          ? '${formatHours(goldenP6.$2)} - ${formatHours(goldenM4.$2)}'
+          : "--:--",
+      blueHourMorning: civil != null && goldenM4 != null
+          ? '${formatHours(civil.$1)} - ${formatHours(goldenM4.$1)}'
+          : "--:--",
+      blueHourEvening: goldenM4 != null && civil != null
+          ? '${formatHours(goldenM4.$2)} - ${formatHours(civil.$2)}'
+          : "--:--",
+      civilDawn: civil != null ? formatHours(civil.$1) : "--:--",
+      civilDusk: civil != null ? formatHours(civil.$2) : "--:--",
+      nauticalDawn: nautical != null ? formatHours(nautical.$1) : "--:--",
+      nauticalDusk: nautical != null ? formatHours(nautical.$2) : "--:--",
+      astroDawn: astro != null ? formatHours(astro.$1) : "--:--",
+      astroDusk: astro != null ? formatHours(astro.$2) : "--:--",
     );
   }
 
@@ -584,13 +738,46 @@ class LandscapeEngineBridge {
   }
 
   static LunarTimesData _dartLunarTimes(DateTime d, double utcOffset, double lat, double lon) {
+    double maxAlt = -999.0;
+    int maxMinute = 0;
+    String moonriseStr = "--:--";
+    String moonsetStr = "--:--";
+    bool anyAbove = false;
+    bool anyBelow = false;
+
+    double? prevAlt;
+    for (int m = 0; m <= 1440; m += 15) {
+      final h = m ~/ 60;
+      final min = m % 60;
+      final pos = _dartMoonPosition(d, h, min, utcOffset, lat, lon);
+      if (pos.altitude > maxAlt) {
+        maxAlt = pos.altitude;
+        maxMinute = m;
+      }
+      if (pos.altitude > 0) anyAbove = true;
+      if (pos.altitude < 0) anyBelow = true;
+
+      if (prevAlt != null) {
+        if (prevAlt <= 0 && pos.altitude > 0 && moonriseStr == "--:--") {
+          moonriseStr = '${h.toString().padLeft(2, '0')}:${min.toString().padLeft(2, '0')}';
+        } else if (prevAlt >= 0 && pos.altitude < 0 && moonsetStr == "--:--") {
+          moonsetStr = '${h.toString().padLeft(2, '0')}:${min.toString().padLeft(2, '0')}';
+        }
+      }
+      prevAlt = pos.altitude;
+    }
+
+    final transitH = (maxMinute ~/ 60) % 24;
+    final transitMin = maxMinute % 60;
+    final transitStr = '${transitH.toString().padLeft(2, '0')}:${transitMin.toString().padLeft(2, '0')}';
+
     return LunarTimesData(
-      moonrise: "17:15",
-      moonset: "04:40",
-      transit: "23:10",
-      transitAltitude: 64.5,
-      alwaysUp: false,
-      alwaysDown: false,
+      moonrise: moonriseStr,
+      moonset: moonsetStr,
+      transit: transitStr,
+      transitAltitude: (maxAlt * 10).round() / 10.0,
+      alwaysUp: anyAbove && !anyBelow,
+      alwaysDown: !anyAbove && anyBelow,
     );
   }
 }

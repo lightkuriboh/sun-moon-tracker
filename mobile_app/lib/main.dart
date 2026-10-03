@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'engine/engine_ffi.dart';
 import 'models/ephemeris_models.dart';
+import 'models/meteor_shower.dart';
 import 'services/feature_gate_service.dart';
 import 'views/ar_camera_view.dart';
 import 'views/ephemeris_cards_view.dart';
@@ -83,6 +84,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   late CelestialPosition _currentMoonPos;
   late MilkyWayData _milkyWay;
   late List<ConstellationData> _constellations;
+  late List<MeteorShowerPosition> _meteorShowers;
   Set<String> _selectedConstellationIds = {
     'orion',
     'ursa_major',
@@ -95,6 +97,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   bool _showMoon = true;
   bool _showMilkyWay = true;
   bool _showConstellations = true;
+  bool _showMeteors = true;
 
   @override
   void initState() {
@@ -189,6 +192,16 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
       lat: lat,
       lon: lon,
       selectedIds: _selectedConstellationIds,
+    );
+
+    _meteorShowers = MeteorShowerPosition.calculateAll(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: offset,
+      latitude: lat,
+      longitude: lon,
+      moonIlluminationFraction: _moonPhase.illuminationFraction,
     );
   }
 
@@ -521,6 +534,19 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                             ),
                           ),
                         ],
+                        if (FeatureGateService().isEnabled('meteor_showers')) ...[
+                          const SizedBox(width: 6),
+                          _buildFilterPill(
+                            label: "☄️ Meteors",
+                            isSelected: _showMeteors,
+                            activeColor: const Color(0xFFF59E0B),
+                            onTap: () {
+                              setState(() {
+                                _showMeteors = !_showMeteors;
+                              });
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -542,12 +568,14 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   moonTrajectory: _moonTrajectory,
                   milkyWay: _milkyWay,
                   constellations: _constellations,
+                  meteorShowers: _meteorShowers,
                   currentTimeStr: timeStr,
                   currentMinuteOfDay: _minuteOfDay,
                   showSun: _showSun,
                   showMoon: _showMoon,
                   showMilkyWay: _showMilkyWay,
                   showConstellations: _showConstellations,
+                  showMeteors: _showMeteors,
                   onToggleSun: (val) {
                     setState(() {
                       _showSun = val;
@@ -568,6 +596,11 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   onToggleConstellations: (val) {
                     setState(() {
                       _showConstellations = val;
+                    });
+                  },
+                  onToggleMeteors: (val) {
+                    setState(() {
+                      _showMeteors = val;
                     });
                   },
                   onOpenConstellationPicker: _openConstellationPicker,

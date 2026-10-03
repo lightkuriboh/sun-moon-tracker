@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/models/ephemeris_models.dart';
+import 'package:mobile_app/models/meteor_shower.dart';
 import 'package:mobile_app/views/ar_camera_view.dart';
 
 void main() {
@@ -114,5 +115,92 @@ void main() {
     await tester.tap(find.text('🌙 Moon'));
     await tester.pump();
     expect(toggledMoon, false);
+  });
+
+  testWidgets('ARCameraView renders Milky Way and Meteor Showers with toggle callbacks', (WidgetTester tester) async {
+    const sunPos = CelestialPosition(azimuth: 180.0, altitude: 45.0, distance: 1.0, isAboveHorizon: true);
+    const moonPos = CelestialPosition(azimuth: 120.0, altitude: 20.0, distance: 384400.0, isAboveHorizon: true);
+    const moonPhase = MoonPhaseData(
+      phaseType: 0,
+      name: "New Moon",
+      illuminationFraction: 0.0,
+      illuminationPercent: 0,
+      ageDays: 0.0,
+      daysToFullMoon: 14.8,
+      daysToNewMoon: 29.5,
+    );
+
+    const milkyWay = MilkyWayData(
+      corePosition: CelestialPosition(azimuth: 180.0, altitude: 30.0, distance: 26000.0, isAboveHorizon: true),
+      planePoints: [
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: "0°", azimuth: 100, altitude: 10, isAboveHorizon: true),
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: "180°", azimuth: 180, altitude: 30, isAboveHorizon: true),
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: "360°", azimuth: 260, altitude: 10, isAboveHorizon: true),
+      ],
+      isCoreAboveHorizon: true,
+    );
+
+    final meteorShowers = [
+      const MeteorShowerPosition(
+        info: MeteorShowerInfo(
+          id: 'perseids',
+          name: 'Perseids',
+          radiantRaDeg: 48.25,
+          radiantDecDeg: 58.0,
+          peakZhr: 100,
+          peakMonth: 8,
+          peakDay: 13,
+          activeStartMonth: 7,
+          activeStartDay: 17,
+          activeEndMonth: 8,
+          activeEndDay: 24,
+          parentBody: '109P/Swift-Tuttle',
+        ),
+        radiantAzimuth: 45.0,
+        radiantAltitude: 50.0,
+        isRadiantAboveHorizon: true,
+        isCurrentlyActive: true,
+        isPeakToday: true,
+        estimatedVisibleRate: 85.0,
+      ),
+    ];
+
+    bool toggledMilkyWay = false;
+    bool toggledMeteors = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ARCameraView(
+            sunPosition: sunPos,
+            moonPosition: moonPos,
+            moonPhase: moonPhase,
+            sunTrajectory: [],
+            moonTrajectory: [],
+            currentTimeStr: "23:00",
+            currentMinuteOfDay: 1380,
+            milkyWay: milkyWay,
+            meteorShowers: meteorShowers,
+            showSun: false,
+            showMoon: false,
+            showMilkyWay: true,
+            showMeteors: true,
+            onToggleMilkyWay: (v) => toggledMilkyWay = v,
+            onToggleMeteors: (v) => toggledMeteors = v,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('🌌 Milky Way'), findsOneWidget);
+    expect(find.text('☄️ Meteors'), findsOneWidget);
+
+    await tester.tap(find.text('🌌 Milky Way'));
+    await tester.pump();
+    expect(toggledMilkyWay, false);
+
+    await tester.tap(find.text('☄️ Meteors'));
+    await tester.pump();
+    expect(toggledMeteors, false);
   });
 }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import '../models/ephemeris_models.dart';
+import '../models/meteor_shower.dart';
 import '../services/sensor_service.dart';
 import 'compass_3d_view.dart';
 
@@ -16,15 +17,18 @@ class ARCameraView extends StatefulWidget {
   final int currentMinuteOfDay;
   final MilkyWayData? milkyWay;
   final List<ConstellationData>? constellations;
+  final List<MeteorShowerPosition>? meteorShowers;
   final bool showSun;
   final bool showMoon;
   final bool showMilkyWay;
   final bool showConstellations;
+  final bool showMeteors;
   final bool showGrid;
   final ValueChanged<bool>? onToggleSun;
   final ValueChanged<bool>? onToggleMoon;
   final ValueChanged<bool>? onToggleMilkyWay;
   final ValueChanged<bool>? onToggleConstellations;
+  final ValueChanged<bool>? onToggleMeteors;
   final VoidCallback? onOpenConstellationPicker;
 
   const ARCameraView({
@@ -38,15 +42,18 @@ class ARCameraView extends StatefulWidget {
     this.currentMinuteOfDay = 720,
     this.milkyWay,
     this.constellations,
+    this.meteorShowers,
     this.showSun = true,
     this.showMoon = true,
     this.showMilkyWay = true,
     this.showConstellations = true,
+    this.showMeteors = true,
     this.showGrid = true,
     this.onToggleSun,
     this.onToggleMoon,
     this.onToggleMilkyWay,
     this.onToggleConstellations,
+    this.onToggleMeteors,
     this.onOpenConstellationPicker,
   });
 
@@ -169,10 +176,12 @@ class _ARCameraViewState extends State<ARCameraView> {
               currentMinuteOfDay: widget.currentMinuteOfDay,
               milkyWay: widget.milkyWay,
               constellations: widget.constellations,
+              meteorShowers: widget.meteorShowers,
               showSun: widget.showSun,
               showMoon: widget.showMoon,
               showMilkyWay: widget.showMilkyWay,
               showConstellations: widget.showConstellations,
+              showMeteors: widget.showMeteors,
               showGrid: widget.showGrid,
             ),
           ),
@@ -216,6 +225,14 @@ class _ARCameraViewState extends State<ARCameraView> {
                   activeColor: const Color(0xFF38BDF8),
                   onTap: () {
                     widget.onToggleConstellations?.call(!widget.showConstellations);
+                  },
+                ),
+                _buildARFilterChip(
+                  label: "☄️ Meteors",
+                  active: widget.showMeteors,
+                  activeColor: const Color(0xFFF59E0B),
+                  onTap: () {
+                    widget.onToggleMeteors?.call(!widget.showMeteors);
                   },
                 ),
                 if (widget.onOpenConstellationPicker != null)
@@ -407,10 +424,12 @@ class AROverlayPainter extends CustomPainter {
   final int currentMinuteOfDay;
   final MilkyWayData? milkyWay;
   final List<ConstellationData>? constellations;
+  final List<MeteorShowerPosition>? meteorShowers;
   final bool showSun;
   final bool showMoon;
   final bool showMilkyWay;
   final bool showConstellations;
+  final bool showMeteors;
   final bool showGrid;
 
   static const double fovH = 65.0; // Horizontal field of view in degrees
@@ -433,10 +452,12 @@ class AROverlayPainter extends CustomPainter {
     this.currentMinuteOfDay = 720,
     this.milkyWay,
     this.constellations,
+    this.meteorShowers,
     required this.showSun,
     required this.showMoon,
     this.showMilkyWay = true,
     this.showConstellations = true,
+    this.showMeteors = true,
     required this.showGrid,
   }) {
     final hR = heading * math.pi / 180.0;
@@ -535,6 +556,10 @@ class AROverlayPainter extends CustomPainter {
 
     if (showConstellations && constellations != null && constellations!.isNotEmpty) {
       _drawConstellations(canvas, size, constellations!);
+    }
+
+    if (showMeteors && meteorShowers != null) {
+      _drawMeteorShowers(canvas, size, meteorShowers!);
     }
 
     _drawReticle(canvas, size);
@@ -664,19 +689,28 @@ class AROverlayPainter extends CustomPainter {
   void _drawMilkyWayArch(Canvas canvas, Size size, List<TrajectoryPointData> points) {
     if (points.isEmpty) return;
 
+    // 1. Wide diffuse nebulous band (width ~25° of sky)
+    final wideBandPaint = Paint()
+      ..color = const Color(0xFF7C3AED).withValues(alpha: 0.18)
+      ..strokeWidth = 48.0
+      ..style = PaintingStyle.stroke
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20);
+
+    // 2. Mid purple glowing ribbon
     final glowPaint = Paint()
       ..color = const Color(0xFFA855F7).withValues(alpha: 0.35)
-      ..strokeWidth = 14.0
+      ..strokeWidth = 18.0
       ..style = PaintingStyle.stroke
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
 
+    // 3. Crisp central galactic spine
     final spinePaint = Paint()
-      ..color = const Color(0xFFC084FC).withValues(alpha: 0.65)
-      ..strokeWidth = 3.0
+      ..color = const Color(0xFFE9D5FF).withValues(alpha: 0.75)
+      ..strokeWidth = 2.5
       ..style = PaintingStyle.stroke;
 
     final starPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.8)
+      ..color = Colors.white.withValues(alpha: 0.85)
       ..style = PaintingStyle.fill;
 
     Offset? prev;
@@ -685,6 +719,7 @@ class AROverlayPainter extends CustomPainter {
       final p = _project(pt.azimuth, pt.altitude, size);
       if (p != null) {
         if (prev != null && (p - prev).distance < size.width * 0.5) {
+          canvas.drawLine(prev, p, wideBandPaint);
           canvas.drawLine(prev, p, glowPaint);
           canvas.drawLine(prev, p, spinePaint);
           if (idx % 3 == 0) {
@@ -1093,18 +1128,165 @@ class AROverlayPainter extends CustomPainter {
     tp.paint(canvas, Offset(posX - tp.width / 2, posY - tp.height / 2));
   }
 
+  void _drawMeteorShowers(Canvas canvas, Size size, List<MeteorShowerPosition> showers) {
+    for (final shower in showers) {
+      if (!shower.isCurrentlyActive) continue;
+      final p = _project(shower.radiantAzimuth, shower.radiantAltitude, size);
+      if (p == null) continue;
+
+      // Glow halo
+      final glowPaint = Paint()
+        ..color = const Color(0xFFF59E0B).withValues(alpha: shower.isPeakToday ? 0.45 : 0.25)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
+      canvas.drawCircle(p, 16, glowPaint);
+
+      // Starburst radiant icon (8-pointed star)
+      final starburstPaint = Paint()
+        ..color = const Color(0xFFFCD34D)
+        ..style = PaintingStyle.fill;
+      final starStroke = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2;
+
+      final path = Path();
+      const numPoints = 8;
+      const outerR = 9.0;
+      const innerR = 4.0;
+      for (int i = 0; i < numPoints * 2; i++) {
+        final r = i.isEven ? outerR : innerR;
+        final theta = i * math.pi / numPoints - math.pi / 2;
+        final x = p.dx + r * math.cos(theta);
+        final y = p.dy + r * math.sin(theta);
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      path.close();
+      canvas.drawPath(path, starburstPaint);
+      canvas.drawPath(path, starStroke);
+
+      // Simulated meteor trails radiating outward
+      final trailPaint = Paint()
+        ..color = const Color(0xFFF59E0B).withValues(alpha: 0.6)
+        ..strokeWidth = 1.5
+        ..style = PaintingStyle.stroke;
+      for (int t = 0; t < 3; t++) {
+        final angle = (t * 120.0 + 35.0) * math.pi / 180.0;
+        final tStart = Offset(p.dx + math.cos(angle) * 14.0, p.dy + math.sin(angle) * 14.0);
+        final tEnd = Offset(p.dx + math.cos(angle) * 30.0, p.dy + math.sin(angle) * 30.0);
+        canvas.drawLine(tStart, tEnd, trailPaint);
+      }
+
+      // Radiant label
+      final rateStr = shower.estimatedVisibleRate > 0
+          ? "~${shower.estimatedVisibleRate.round()}/hr"
+          : "Radiant low";
+      final peakTag = shower.isPeakToday ? " ★ PEAK" : "";
+      final tp = TextPainter(
+        text: TextSpan(
+          text: "☄️ ${shower.info.name}$peakTag\n$rateStr • Alt: ${shower.radiantAltitude.round()}°",
+          style: const TextStyle(
+            color: Color(0xFFFEF3C7),
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            shadows: [Shadow(color: Colors.black, blurRadius: 6)],
+          ),
+        ),
+        textAlign: TextAlign.center,
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy + 14));
+    }
+  }
+
   void _drawReticle(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final paint = Paint()
-      ..color = Colors.white30
+    const radius = 28.0;
+
+    // Outer compass ring
+    final ringPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.25)
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
+    canvas.drawCircle(center, radius, ringPaint);
 
-    canvas.drawCircle(center, 12, paint);
-    canvas.drawLine(Offset(center.dx - 18, center.dy), Offset(center.dx - 24, center.dy), paint);
-    canvas.drawLine(Offset(center.dx + 18, center.dy), Offset(center.dx + 24, center.dy), paint);
-    canvas.drawLine(Offset(center.dx, center.dy - 18), Offset(center.dx, center.dy - 24), paint);
-    canvas.drawLine(Offset(center.dx, center.dy + 18), Offset(center.dx, center.dy + 24), paint);
+    // North indicator needle (pointing to magnetic North relative to camera heading)
+    final northAngle = -heading * math.pi / 180.0;
+    final needleTip = Offset(
+      center.dx + math.sin(northAngle) * (radius - 2),
+      center.dy - math.cos(northAngle) * (radius - 2),
+    );
+    final needleBase1 = Offset(
+      center.dx + math.sin(northAngle + 2.5) * 5.0,
+      center.dy - math.cos(northAngle + 2.5) * 5.0,
+    );
+    final needleBase2 = Offset(
+      center.dx + math.sin(northAngle - 2.5) * 5.0,
+      center.dy - math.cos(northAngle - 2.5) * 5.0,
+    );
+    final needlePath = Path()
+      ..moveTo(needleTip.dx, needleTip.dy)
+      ..lineTo(needleBase1.dx, needleBase1.dy)
+      ..lineTo(needleBase2.dx, needleBase2.dy)
+      ..close();
+    canvas.drawPath(needlePath, Paint()..color = const Color(0xFFF43F5E));
+
+    // Cardinal indicators (N, E, S, W) rotated along ring
+    final cardinals = [
+      ('N', 0.0, const Color(0xFFF43F5E)),
+      ('E', 90.0, Colors.white70),
+      ('S', 180.0, const Color(0xFFFFB703)),
+      ('W', 270.0, Colors.white70),
+    ];
+    for (final cd in cardinals) {
+      final angle = (cd.$2 - heading) * math.pi / 180.0;
+      final lx = center.dx + math.sin(angle) * (radius + 9);
+      final ly = center.dy - math.cos(angle) * (radius + 9);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: cd.$1,
+          style: TextStyle(
+            color: cd.$3,
+            fontSize: 9,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(lx - tp.width / 2, ly - tp.height / 2));
+    }
+
+    // Inner crosshair ticks
+    final tickPaint = Paint()
+      ..color = Colors.white30
+      ..strokeWidth = 1.0;
+    canvas.drawLine(Offset(center.dx - 6, center.dy), Offset(center.dx + 6, center.dy), tickPaint);
+    canvas.drawLine(Offset(center.dx, center.dy - 6), Offset(center.dx, center.dy + 6), tickPaint);
+
+    // Numeric heading readout below compass
+    final cardinalName = _cardinalFromHeading(heading);
+    final headingTp = TextPainter(
+      text: TextSpan(
+        text: '${heading.round()}° $cardinalName',
+        style: const TextStyle(
+          color: Colors.white70,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          shadows: [Shadow(color: Colors.black, blurRadius: 4)],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    headingTp.paint(canvas, Offset(center.dx - headingTp.width / 2, center.dy + radius + 14));
+  }
+
+  static String _cardinalFromHeading(double h) {
+    const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+    final idx = ((h + 11.25) % 360.0 / 22.5).floor() % 16;
+    return dirs[idx];
   }
 
   @override
@@ -1116,8 +1298,10 @@ class AROverlayPainter extends CustomPainter {
         oldDelegate.showMoon != showMoon ||
         oldDelegate.showMilkyWay != showMilkyWay ||
         oldDelegate.showConstellations != showConstellations ||
+        oldDelegate.showMeteors != showMeteors ||
         oldDelegate.milkyWay != milkyWay ||
         oldDelegate.constellations != constellations ||
+        oldDelegate.meteorShowers != meteorShowers ||
         oldDelegate.currentMinuteOfDay != currentMinuteOfDay ||
         oldDelegate.currentTimeStr != currentTimeStr ||
         oldDelegate.sunPosition.azimuth != sunPosition.azimuth ||

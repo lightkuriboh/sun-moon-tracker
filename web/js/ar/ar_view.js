@@ -770,24 +770,68 @@ export class ARView {
         const ctx = this.ctx;
         const cx = this.width / 2;
         const cy = this.height / 2;
+        const radius = 28;
         ctx.save();
 
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        // Outer compass ring
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
         ctx.lineWidth = 1.5;
-
-        // Center crosshair ring
         ctx.beginPath();
-        ctx.arc(cx, cy, 14, 0, 2 * Math.PI);
+        ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
         ctx.stroke();
 
-        // Small tick marks
-        const len = 6;
+        // North indicator needle (pointing toward true/magnetic North)
+        const northAngle = -this.heading * Math.PI / 180.0;
+        const tipX = cx + Math.sin(northAngle) * (radius - 2);
+        const tipY = cy - Math.cos(northAngle) * (radius - 2);
+        const base1X = cx + Math.sin(northAngle + 2.5) * 5;
+        const base1Y = cy - Math.cos(northAngle + 2.5) * 5;
+        const base2X = cx + Math.sin(northAngle - 2.5) * 5;
+        const base2Y = cy - Math.cos(northAngle - 2.5) * 5;
+
+        ctx.fillStyle = '#f43f5e';
         ctx.beginPath();
-        ctx.moveTo(cx - 20, cy); ctx.lineTo(cx - 20 - len, cy);
-        ctx.moveTo(cx + 20, cy); ctx.lineTo(cx + 20 + len, cy);
-        ctx.moveTo(cx, cy - 20); ctx.lineTo(cx, cy - 20 - len);
-        ctx.moveTo(cx, cy + 20); ctx.lineTo(cx, cy + 20 + len);
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(base1X, base1Y);
+        ctx.lineTo(base2X, base2Y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cardinal markers (N, E, S, W)
+        const cardinals = [
+            { label: 'N', angle: 0, color: '#f43f5e' },
+            { label: 'E', angle: 90, color: '#ffffff' },
+            { label: 'S', angle: 180, color: '#ffb703' },
+            { label: 'W', angle: 270, color: '#ffffff' }
+        ];
+
+        ctx.font = 'bold 9px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        cardinals.forEach(c => {
+            const rot = (c.angle - this.heading) * Math.PI / 180.0;
+            const lx = cx + Math.sin(rot) * (radius + 9);
+            const ly = cy - Math.cos(rot) * (radius + 9);
+            ctx.fillStyle = c.color;
+            ctx.fillText(c.label, lx, ly);
+        });
+
+        // Center crosshair ticks
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - 6, cy); ctx.lineTo(cx + 6, cy);
+        ctx.moveTo(cx, cy - 6); ctx.lineTo(cx, cy + 6);
         ctx.stroke();
+
+        // Numeric heading readout
+        const cardinals16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+        const cardIdx = Math.floor(((this.heading + 11.25) % 360) / 22.5);
+        const cardName = cardinals16[cardIdx];
+
+        ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.fillText(`${Math.round(this.heading)}° ${cardName}`, cx, cy + radius + 15);
 
         ctx.restore();
     }
