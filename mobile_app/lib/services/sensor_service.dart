@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'package:vector_math/vector_math_64.dart';
 
 /// Represents a 3-axis smoothed orientation in degrees.
 class SmoothedOrientation {
@@ -386,6 +387,10 @@ class SensorService {
   final ValueNotifier<double> roll = ValueNotifier<double>(0.0);
   final ValueNotifier<double> compass3dPitch = ValueNotifier<double>(0.0);
   final ValueNotifier<double> compass3dRoll = ValueNotifier<double>(0.0);
+  final ValueNotifier<Quaternion> orientation =
+      ValueNotifier<Quaternion>(Quaternion.identity());
+  final ValueNotifier<Matrix3> viewMatrix =
+      ValueNotifier<Matrix3>(Matrix3.identity());
 
   final ValueNotifier<bool> isSensorActive = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isAvailable = ValueNotifier<bool>(false);
@@ -584,7 +589,114 @@ class SensorService {
       roll.value = smoothed.roll;
       compass3dPitch.value = smoothed.compass3dPitch;
       compass3dRoll.value = smoothed.compass3dRoll;
+
+      final vMat = computeViewMatrix(
+        smoothed.heading,
+        smoothed.pitch,
+        smoothed.roll,
+      );
+      viewMatrix.value = vMat;
+      orientation.value = computeOrientationQuaternion(
+        smoothed.heading,
+        smoothed.pitch,
+        smoothed.roll,
+      );
     });
+  }
+
+  /// Construct right-handed orientation quaternion (det = +1).
+  static Quaternion computeOrientationQuaternion(
+    double headingDeg,
+    double pitchDeg,
+    double rollDeg,
+  ) {
+    final hR = headingDeg * math.pi / 180.0;
+    final pR = pitchDeg * math.pi / 180.0;
+    final rR = rollDeg * math.pi / 180.0;
+
+    final cosP = math.cos(pR);
+    final sinP = math.sin(pR);
+    final cosH = math.cos(hR);
+    final sinH = math.sin(hR);
+
+    final fx = cosP * sinH;
+    final fy = cosP * cosH;
+    final fz = sinP;
+
+    final u0x = -sinP * sinH;
+    final u0y = -sinP * cosH;
+    final u0z = cosP;
+
+    final r0x = cosH;
+    final r0y = -sinH;
+    const r0z = 0.0;
+
+    final cosR = math.cos(rR);
+    final sinR = math.sin(rR);
+
+    final rx = cosR * r0x + sinR * u0x;
+    final ry = cosR * r0y + sinR * u0y;
+    final rz = cosR * r0z + sinR * u0z;
+
+    final ux = -sinR * r0x + cosR * u0x;
+    final uy = -sinR * r0y + cosR * u0y;
+    final uz = -sinR * r0z + cosR * u0z;
+
+    // Right-handed camera basis: (Right, Up, -Forward)
+    final rotMat = Matrix3.zero();
+    rotMat.setRow(0, Vector3(rx, ry, rz));
+    rotMat.setRow(1, Vector3(ux, uy, uz));
+    rotMat.setRow(2, Vector3(-fx, -fy, -fz));
+    final q = Quaternion.fromRotation(rotMat);
+    return q.normalized();
+  }
+
+  /// Construct 3x3 camera view matrix in ENU world frame.
+  /// Row 0: Camera Right vector
+  /// Row 1: Camera Up vector
+  /// Row 2: Camera Forward (Optical Axis)
+  static Matrix3 computeViewMatrix(
+    double headingDeg,
+    double pitchDeg,
+    double rollDeg,
+  ) {
+    final hR = headingDeg * math.pi / 180.0;
+    final pR = pitchDeg * math.pi / 180.0;
+    final rR = rollDeg * math.pi / 180.0;
+
+    final cosP = math.cos(pR);
+    final sinP = math.sin(pR);
+    final cosH = math.cos(hR);
+    final sinH = math.sin(hR);
+
+    final fx = cosP * sinH;
+    final fy = cosP * cosH;
+    final fz = sinP;
+
+    final u0x = -sinP * sinH;
+    final u0y = -sinP * cosH;
+    final u0z = cosP;
+
+    final r0x = cosH;
+    final r0y = -sinH;
+    const r0z = 0.0;
+
+    final cosR = math.cos(rR);
+    final sinR = math.sin(rR);
+
+    final rx = cosR * r0x + sinR * u0x;
+    final ry = cosR * r0y + sinR * u0y;
+    final rz = cosR * r0z + sinR * u0z;
+
+    final ux = -sinR * r0x + cosR * u0x;
+    final uy = -sinR * r0y + cosR * u0y;
+    final uz = -sinR * r0z + cosR * u0z;
+
+    final mat = Matrix3.zero();
+    mat.setRow(0, Vector3(rx, ry, rz));
+    mat.setRow(1, Vector3(ux, uy, uz));
+    mat.setRow(2, Vector3(fx, fy, fz));
+    return mat;
   }
 
   void _stopStreams() {

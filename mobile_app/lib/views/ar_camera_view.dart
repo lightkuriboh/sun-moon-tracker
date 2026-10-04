@@ -4,9 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
+import 'package:vector_math/vector_math_64.dart' hide Colors;
 import '../models/ephemeris_models.dart';
 import '../models/meteor_shower.dart';
 import '../services/sensor_service.dart';
+import '../services/sky_sphere_service.dart';
 import 'compass_3d_view.dart';
 
 class ARCameraView extends StatefulWidget {
@@ -93,9 +95,25 @@ class _ARCameraViewState extends State<ARCameraView> {
   @override
   void initState() {
     super.initState();
+    SkySphereService().updateTrajectories(
+      widget.sunTrajectory,
+      widget.moonTrajectory,
+    );
     _initCamera();
     _initSensors();
     _loadMilkyWayImage();
+  }
+
+  @override
+  void didUpdateWidget(covariant ARCameraView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sunTrajectory != oldWidget.sunTrajectory ||
+        widget.moonTrajectory != oldWidget.moonTrajectory) {
+      SkySphereService().updateTrajectories(
+        widget.sunTrajectory,
+        widget.moonTrajectory,
+      );
+    }
   }
 
   Future<void> _loadMilkyWayImage() async {
@@ -247,6 +265,7 @@ class _ARCameraViewState extends State<ARCameraView> {
               heading: _heading,
               pitch: _pitch,
               roll: _roll,
+              viewMatrix: SensorService.computeViewMatrix(_heading, _pitch, _roll),
               sunPosition: widget.sunPosition,
               moonPosition: widget.moonPosition,
               moonPhase: widget.moonPhase,
@@ -540,6 +559,7 @@ class AROverlayPainter extends CustomPainter {
   final double heading;
   final double pitch;
   final double roll;
+  final Matrix3? viewMatrix;
   final CelestialPosition sunPosition;
   final CelestialPosition moonPosition;
   final MoonPhaseData moonPhase;
@@ -571,6 +591,7 @@ class AROverlayPainter extends CustomPainter {
     required this.heading,
     required this.pitch,
     required this.roll,
+    this.viewMatrix,
     required this.sunPosition,
     required this.moonPosition,
     required this.moonPhase,
@@ -591,53 +612,64 @@ class AROverlayPainter extends CustomPainter {
     this.milkyWayMode = MilkyWayDisplayMode.virtual,
     this.milkyWayOpacity = 0.65,
   }) {
-    final hR = heading * math.pi / 180.0;
-    final pR = pitch * math.pi / 180.0;
-    final rR = roll * math.pi / 180.0;
+    if (viewMatrix != null) {
+      final r0 = viewMatrix!.getRow(0);
+      final r1 = viewMatrix!.getRow(1);
+      final r2 = viewMatrix!.getRow(2);
+      _rx = r0.x;
+      _ry = r0.y;
+      _rz = r0.z;
+      _ux = r1.x;
+      _uy = r1.y;
+      _uz = r1.z;
+      _fx = r2.x;
+      _fy = r2.y;
+      _fz = r2.z;
+    } else {
+      final hR = heading * math.pi / 180.0;
+      final pR = pitch * math.pi / 180.0;
+      final rR = roll * math.pi / 180.0;
 
-    // Optical forward axis in ENU
-    _fx = math.cos(pR) * math.sin(hR);
-    _fy = math.cos(pR) * math.cos(hR);
-    _fz = math.sin(pR);
+      // Optical forward axis in ENU
+      _fx = math.cos(pR) * math.sin(hR);
+      _fy = math.cos(pR) * math.cos(hR);
+      _fz = math.sin(pR);
 
-    // Unrolled up and right vectors
-    final u0x = -math.sin(pR) * math.sin(hR);
-    final u0y = -math.sin(pR) * math.cos(hR);
-    final u0z = math.cos(pR);
+      // Unrolled up and right vectors
+      final u0x = -math.sin(pR) * math.sin(hR);
+      final u0y = -math.sin(pR) * math.cos(hR);
+      final u0z = math.cos(pR);
 
-    final r0x = math.cos(hR);
-    final r0y = -math.sin(hR);
-    final r0z = 0.0;
+      final r0x = math.cos(hR);
+      final r0y = -math.sin(hR);
+      const r0z = 0.0;
 
-    // Apply roll around camera forward axis
-    final cosR = math.cos(rR);
-    final sinR = math.sin(rR);
+      // Apply roll around camera forward axis
+      final cosR = math.cos(rR);
+      final sinR = math.sin(rR);
 
-    _rx = cosR * r0x + sinR * u0x;
-    _ry = cosR * r0y + sinR * u0y;
-    _rz = cosR * r0z + sinR * u0z;
+      _rx = cosR * r0x + sinR * u0x;
+      _ry = cosR * r0y + sinR * u0y;
+      _rz = cosR * r0z + sinR * u0z;
 
-    _ux = -sinR * r0x + cosR * u0x;
-    _uy = -sinR * r0y + cosR * u0y;
-    _uz = -sinR * r0z + cosR * u0z;
+      _ux = -sinR * r0x + cosR * u0x;
+      _uy = -sinR * r0y + cosR * u0y;
+      _uz = -sinR * r0z + cosR * u0z;
+    }
   }
 
-  /// True 3D Pinhole Camera Perspective Projection.
-  /// Converts spherical horizontal coordinates (Azimuth, Altitude) to 2D screen coordinates.
-  /// Correctly handles any pitch, heading, and roll without distortion or gimbal lock.
+  /// True 3D Pinhole Camera Perspective Projection from spherical coordinates.
   Offset? _project(double az, double alt, Size size) {
-    final azR = az * math.pi / 180.0;
-    final altR = alt * math.pi / 180.0;
-    final xw = math.cos(altR) * math.sin(azR);
-    final yw = math.cos(altR) * math.cos(azR);
-    final zw = math.sin(altR);
+    final v = SkySphereService.sphericalToENU(az, alt);
+    return _projectENU(v, size);
+  }
 
-    // Camera space coordinates via dot product with camera basis vectors
-    final xc = xw * _rx + yw * _ry + zw * _rz;
-    final yc = xw * _ux + yw * _uy + zw * _uz;
-    final zc = xw * _fx + yw * _fy + zw * _fz;
+  /// True 3D Pinhole Camera Perspective Projection from 3D ENU world coordinates.
+  Offset? _projectENU(Vector3 v, Size size) {
+    final xc = v.x * _rx + v.y * _ry + v.z * _rz;
+    final yc = v.x * _ux + v.y * _uy + v.z * _uz;
+    final zc = v.x * _fx + v.y * _fy + v.z * _fz;
 
-    // Strictly reject points behind or flush with the camera lens plane
     if (zc <= 0.05) return null;
 
     final fovHRad = fovH * math.pi / 180.0;
@@ -646,7 +678,6 @@ class AROverlayPainter extends CustomPainter {
     final px = (size.width / 2.0) + (xc / zc) * f;
     final py = (size.height / 2.0) - (yc / zc) * f;
 
-    // Bounded coordinates check to prevent extreme off-screen overflows
     if (px < -size.width * 2 || px > size.width * 3 ||
         py < -size.height * 2 || py > size.height * 3) {
       return null;
@@ -655,19 +686,86 @@ class AROverlayPainter extends CustomPainter {
     return Offset(px, py);
   }
 
+  /// Draw a 3D line strip in ENU world coordinates clipped against the camera near plane.
+  void _drawClippedPolyline(
+    Canvas canvas,
+    Size size,
+    List<Vector3> pointsENU,
+    Paint paint, {
+    double nearZ = 0.05,
+  }) {
+    if (pointsENU.length < 2) return;
+
+    final fovHRad = fovH * math.pi / 180.0;
+    final f = (size.width / 2.0) / math.tan(fovHRad / 2.0);
+    final cx = size.width / 2.0;
+    final cy = size.height / 2.0;
+
+    for (int i = 0; i < pointsENU.length - 1; ++i) {
+      final v1 = pointsENU[i];
+      final v2 = pointsENU[i + 1];
+
+      final p1 = Vector3(
+        v1.x * _rx + v1.y * _ry + v1.z * _rz,
+        v1.x * _ux + v1.y * _uy + v1.z * _uz,
+        v1.x * _fx + v1.y * _fy + v1.z * _fz,
+      );
+      final p2 = Vector3(
+        v2.x * _rx + v2.y * _ry + v2.z * _rz,
+        v2.x * _ux + v2.y * _uy + v2.z * _uz,
+        v2.x * _fx + v2.y * _fy + v2.z * _fz,
+      );
+
+      final clipped = FrustumClipper3D.clipLineSegment(p1, p2, nearZ: nearZ);
+      if (clipped == null) continue;
+
+      final c1 = clipped.p1;
+      final c2 = clipped.p2;
+
+      final x1 = cx + (c1.x / c1.z) * f;
+      final y1 = cy - (c1.y / c1.z) * f;
+      final x2 = cx + (c2.x / c2.z) * f;
+      final y2 = cy - (c2.y / c2.z) * f;
+
+      if ((x1 >= -size.width && x1 <= size.width * 2 && y1 >= -size.height && y1 <= size.height * 2) ||
+          (x2 >= -size.width && x2 <= size.width * 2 && y2 >= -size.height && y2 <= size.height * 2)) {
+        canvas.drawLine(Offset(x1, y1), Offset(x2, y2), paint);
+      }
+    }
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    final skySphere = SkySphereService();
+    if (skySphere.sunCurve.isEmpty && (sunTrajectory.isNotEmpty || moonTrajectory.isNotEmpty)) {
+      skySphere.updateTrajectories(sunTrajectory, moonTrajectory);
+    }
+
     if (showGrid) {
       _drawHorizonAndPitch(canvas, size);
       _drawCompassTape(canvas, size);
     }
 
-    if (showSun && sunTrajectory.isNotEmpty) {
-      _drawTrajectory(canvas, size, sunTrajectory, const Color(0xFFFFB703), true);
+    if (showSun && (skySphere.sunCurve.isNotEmpty || sunTrajectory.isNotEmpty)) {
+      _drawTrajectory(
+        canvas,
+        size,
+        skySphere.sunCurve,
+        skySphere.sunHourlyMarkers,
+        const Color(0xFFFFB703),
+        true,
+      );
     }
 
-    if (showMoon && moonTrajectory.isNotEmpty) {
-      _drawTrajectory(canvas, size, moonTrajectory, const Color(0xFF38BDF8), false);
+    if (showMoon && (skySphere.moonCurve.isNotEmpty || moonTrajectory.isNotEmpty)) {
+      _drawTrajectory(
+        canvas,
+        size,
+        skySphere.moonCurve,
+        skySphere.moonHourlyMarkers,
+        const Color(0xFF38BDF8),
+        false,
+      );
     }
 
     if (showSun) {
@@ -999,60 +1097,116 @@ class AROverlayPainter extends CustomPainter {
 
   void _drawHorizonAndPitch(Canvas canvas, Size size) {
     final horizonPaint = Paint()
-      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.5)
-      ..strokeWidth = 1.5
+      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.65)
+      ..strokeWidth = 2.0
       ..style = PaintingStyle.stroke;
 
-    Offset? prev;
-    for (int a = 0; a <= 360; a += 5) {
-      final p = _project(a.toDouble(), 0.0, size);
-      if (p != null) {
-        if (prev != null && (p - prev).distance < size.width * 0.75) {
-          canvas.drawLine(prev, p, horizonPaint);
+    final parallelPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.15)
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+
+    final skySphere = SkySphereService();
+
+    // 1. Horizon Ring (Alt = 0°)
+    _drawClippedPolyline(canvas, size, skySphere.horizonRing, horizonPaint);
+
+    // 2. Altitude Parallels (+15°, +30°, +45°, +60°, -15°, -30°)
+    for (final ring in skySphere.altitudeRings) {
+      _drawClippedPolyline(canvas, size, ring.points, parallelPaint);
+      if (ring.altitude.abs() <= 45.0) {
+        final p = _project(heading, ring.altitude, size);
+        if (p != null) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: "${ring.altitude > 0 ? "+" : ""}${ring.altitude.toInt()}°",
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.35),
+                fontSize: 10,
+                fontFamily: 'monospace',
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(canvas, Offset(20, p.dy - 6));
         }
-        prev = p;
-      } else {
-        prev = null;
       }
+    }
+
+    final hCenter = _project(heading, 0.0, size);
+    if (hCenter != null) {
+      final tp = TextPainter(
+        text: const TextSpan(
+          text: "HORIZON 0°",
+          style: TextStyle(
+            color: Color(0xFF38BDF8),
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(16, hCenter.dy - 16));
     }
   }
 
   void _drawCompassTape(Canvas canvas, Size size) {
-    final cardinals = [
-      {'l': 'N', 'a': 0.0, 'c': const Color(0xFFF43F5E)},
-      {'l': 'NE', 'a': 45.0, 'c': Colors.white70},
-      {'l': 'E', 'a': 90.0, 'c': const Color(0xFF38BDF8)},
-      {'l': 'SE', 'a': 135.0, 'c': Colors.white70},
-      {'l': 'S', 'a': 180.0, 'c': const Color(0xFFFFB703)},
-      {'l': 'SW', 'a': 225.0, 'c': Colors.white70},
-      {'l': 'W', 'a': 270.0, 'c': const Color(0xFF38BDF8)},
-      {'l': 'NW', 'a': 315.0, 'c': Colors.white70},
-    ];
+    final skySphere = SkySphereService();
 
-    for (final cd in cardinals) {
-      final p = _project(cd['a'] as double, 0.0, size);
-      if (p != null &&
-          p.dx >= 15 && p.dx <= size.width - 15 &&
-          p.dy >= 15 && p.dy <= size.height - 15) {
-        // Horizon tick
+    // 1. Compass ticks from cached sky sphere
+    for (final tick in skySphere.compassTicks) {
+      final p = _projectENU(tick.enu, size);
+      if (p != null && p.dx >= 10 && p.dx <= size.width - 10 && p.dy >= 10 && p.dy <= size.height - 10) {
+        final tickPaint = Paint()
+          ..color = tick.isMajor ? Colors.white.withValues(alpha: 0.5) : Colors.white.withValues(alpha: 0.2)
+          ..strokeWidth = tick.isMajor ? 1.5 : 1.0;
         canvas.drawLine(
-          Offset(p.dx, p.dy - 6),
-          Offset(p.dx, p.dy + 6),
-          Paint()..color = cd['c'] as Color..strokeWidth = 2.0,
+          Offset(p.dx, 32),
+          Offset(p.dx, 32 + (tick.isMajor ? 12 : 6)),
+          tickPaint,
         );
 
+        if (tick.isMajor && tick.azimuth % 90 != 0) {
+          final tp = TextPainter(
+            text: TextSpan(
+              text: "${tick.azimuth.toInt()}°",
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.4),
+                fontSize: 9,
+                fontFamily: 'monospace',
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(canvas, Offset(p.dx - tp.width / 2, 54));
+        }
+      }
+    }
+
+    // 2. Cardinal directions from cached geometry
+    final cardinalColors = {
+      'N': const Color(0xFFF43F5E),
+      'E': const Color(0xFF38BDF8),
+      'S': const Color(0xFFFFB703),
+      'W': const Color(0xFF38BDF8),
+    };
+
+    for (final cd in skySphere.cardinalMarkers) {
+      final p = _projectENU(cd.enu, size);
+      if (p != null && p.dx >= 15 && p.dx <= size.width - 15 && p.dy >= 15 && p.dy <= size.height - 15) {
+        final color = cardinalColors[cd.label] ?? Colors.white70;
         final tp = TextPainter(
           text: TextSpan(
-            text: cd['l'] as String,
+            text: cd.label,
             style: TextStyle(
-              color: cd['c'] as Color,
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
+              color: color,
+              fontWeight: cd.isMajor ? FontWeight.bold : FontWeight.w500,
+              fontSize: cd.isMajor ? 13 : 11,
             ),
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - 22));
+        tp.paint(canvas, Offset(p.dx - tp.width / 2, 16));
       }
     }
   }
@@ -1060,21 +1214,16 @@ class AROverlayPainter extends CustomPainter {
   void _drawTrajectory(
     Canvas canvas,
     Size size,
-    List<TrajectoryPointData> pts,
+    List<Vector3> curve,
+    List<SkySphereMarker> markers,
     Color color,
     bool isSun,
   ) {
-    if (pts.length < 2) return;
+    if (curve.length < 2) return;
 
     final abovePaint = Paint()
       ..color = color
       ..strokeWidth = isSun ? 3.0 : 2.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    final belowPaint = Paint()
-      ..color = color.withValues(alpha: 0.25)
-      ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
 
@@ -1085,45 +1234,24 @@ class AROverlayPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
 
-    // Draw segment by segment to avoid connecting across disconnected wraps or horizon boundaries
-    for (int i = 0; i < pts.length - 1; ++i) {
-      final pt1 = pts[i];
-      final pt2 = pts[i + 1];
-
-      // Defend against connecting disconnected daily segments
-      final dAz = (pt1.azimuth - pt2.azimuth).abs();
-      final dAlt = (pt1.altitude - pt2.altitude).abs();
-      final effDAz = dAz > 180 ? 360 - dAz : dAz;
-      if (effDAz > 25.0 || dAlt > 25.0) continue;
-
-      final p1 = _project(pt1.azimuth, pt1.altitude, size);
-      final p2 = _project(pt2.azimuth, pt2.altitude, size);
-
-      if (p1 != null && p2 != null) {
-        final bothAbove = pt1.isAboveHorizon && pt2.isAboveHorizon;
-        if (bothAbove) {
-          canvas.drawLine(p1, p2, glowPaint);
-          canvas.drawLine(p1, p2, abovePaint);
-        } else {
-          canvas.drawLine(p1, p2, belowPaint);
-        }
-      }
-    }
+    // Draw clipped glow and main stroke
+    _drawClippedPolyline(canvas, size, curve, glowPaint);
+    _drawClippedPolyline(canvas, size, curve, abovePaint);
 
     // Hourly labels and dots on visible arc
-    for (final pt in pts) {
-      if (pt.minute == 0 && pt.isAboveHorizon) {
-        final p = _project(pt.azimuth, pt.altitude, size);
+    for (final marker in markers) {
+      if (marker.isAboveHorizon) {
+        final p = _projectENU(marker.enu, size);
         if (p != null &&
             p.dx >= -20 && p.dx <= size.width + 20 &&
             p.dy >= -20 && p.dy <= size.height + 20) {
           canvas.drawCircle(p, 3.5, Paint()..color = color);
 
           // Hourly badge on even hours
-          if (pt.hour % 2 == 0) {
+          if (marker.hour % 2 == 0) {
             final tp = TextPainter(
               text: TextSpan(
-                text: pt.timeStr,
+                text: marker.timeStr,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 9,
