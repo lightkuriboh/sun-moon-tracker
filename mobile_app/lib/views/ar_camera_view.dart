@@ -685,8 +685,8 @@ class AROverlayPainter extends CustomPainter {
         _drawMilkyWayVirtual(canvas, size, milkyWay!.planePoints, milkyWay!.corePosition);
       } else {
         _drawMilkyWayArch(canvas, size, milkyWay!.planePoints);
+        _drawGalacticCore(canvas, size, milkyWay!.corePosition);
       }
-      _drawGalacticCore(canvas, size, milkyWay!.corePosition);
     }
 
     if (showConstellations && constellations != null && constellations!.isNotEmpty) {
@@ -825,130 +825,88 @@ class AROverlayPainter extends CustomPainter {
     List<TrajectoryPointData> points,
     CelestialPosition core,
   ) {
-    if (points.isEmpty) return;
+    final coreP = _project(core.azimuth, core.altitude, size);
+    if (coreP == null) return;
 
     final opacity = milkyWayOpacity.clamp(0.05, 1.0);
 
-    // 1. If real photographic texture is available, project the image along the galactic arch
+    // Calculate cluster orientation along the galactic plane near the core
+    double clusterAngle = 0.0;
+    if (points.length >= 2) {
+      final ptAhead = points[1];
+      final ptBehind = points.length > 2 ? points[points.length - 2] : null;
+
+      final pAhead = _project(ptAhead.azimuth, ptAhead.altitude, size);
+      final pBehind = ptBehind != null ? _project(ptBehind.azimuth, ptBehind.altitude, size) : null;
+
+      if (pAhead != null && pBehind != null && (pAhead - pBehind).distance < size.width * 0.8) {
+        clusterAngle = math.atan2(pAhead.dy - pBehind.dy, pAhead.dx - pBehind.dx);
+      } else if (pAhead != null && (pAhead - coreP).distance < size.width * 0.5) {
+        clusterAngle = math.atan2(pAhead.dy - coreP.dy, pAhead.dx - coreP.dx);
+      }
+    }
+
+    // Cluster dimensions based on camera FOV (~38° angular span of the core cluster in the sky)
+    final imgW = milkyWayImage?.width.toDouble() ?? 800.0;
+    final imgH = milkyWayImage?.height.toDouble() ?? 450.0;
+    final aspect = imgW / imgH;
+
+    const clusterAngularSpanDeg = 38.0;
+    final clusterWidth = (clusterAngularSpanDeg / fovH) * size.width;
+    final clusterHeight = clusterWidth / aspect;
+
+    // Draw the galaxy cluster at the centered place of the galaxy only
+    canvas.save();
+    canvas.translate(coreP.dx, coreP.dy);
+    canvas.rotate(clusterAngle);
+
     if (milkyWayImage != null) {
-      final img = milkyWayImage!;
-      final imgW = img.width.toDouble();
-      final imgH = img.height.toDouble();
+      final dstRect = Rect.fromCenter(
+        center: Offset.zero,
+        width: clusterWidth,
+        height: clusterHeight,
+      );
+      final srcRect = Rect.fromLTWH(0, 0, imgW, imgH);
 
-      for (int i = 0; i < points.length - 1; i++) {
-        final pt1 = points[i];
-        final pt2 = points[i + 1];
+      final imgPaint = Paint()
+        ..color = Colors.white.withValues(alpha: opacity)
+        ..filterQuality = FilterQuality.high;
 
-        final p1 = _project(pt1.azimuth, pt1.altitude, size);
-        final p2 = _project(pt2.azimuth, pt2.altitude, size);
-
-        if (p1 == null || p2 == null) continue;
-        final dir = p2 - p1;
-        final dist = dir.distance;
-        if (dist > size.width * 0.55 || dist < 0.5) continue; // Screen edge wrap guard
-
-        final angle = math.atan2(dir.dy, dir.dx);
-        final mid = Offset((p1.dx + p2.dx) / 2.0, (p1.dy + p2.dy) / 2.0);
-
-        // Distance from current slice to galactic core (Sagittarius A* at l = 0 / 360)
-        final lDeg = (i * 5.0) % 360.0;
-        final distToCore = math.min(lDeg, 360.0 - lDeg);
-
-        // Galactic bulge is broader near core (~28° of sky) and narrower at anticenter (~16°)
-        final coreWeight = (1.0 - (distToCore / 90.0).clamp(0.0, 1.0));
-        final bandDeg = 16.0 + 12.0 * coreWeight;
-        final halfWidthPx = (bandDeg / fovH) * size.width * 0.5;
-
-        // Texture slice mapped along galactic longitude (with bulge centered at ~38% of image)
-        final u1 = ((lDeg / 360.0 + 0.38) % 1.0) * imgW;
-        final u2 = (((lDeg + 5.0) / 360.0 + 0.38) % 1.0) * imgW;
-        double sliceW = (u2 - u1).abs();
-        if (sliceW < 1.0 || sliceW > imgW * 0.2) {
-          sliceW = (5.0 / 360.0) * imgW;
-        }
-
-        final srcRect = Rect.fromLTWH(
-          u1.clamp(0.0, imgW - sliceW),
-          0.0,
-          sliceW.clamp(1.0, imgW),
-          imgH,
-        );
-
-        final dstRect = Rect.fromCenter(
-          center: Offset.zero,
-          width: dist * 1.25,
-          height: halfWidthPx * 2.2,
-        );
-
-        canvas.save();
-        canvas.translate(mid.dx, mid.dy);
-        canvas.rotate(angle);
-
-        // Paint textured celestial slice with realistic additive screen blend
-        final imgPaint = Paint()
-          ..color = Colors.white.withValues(alpha: opacity)
-          ..blendMode = BlendMode.screen
-          ..filterQuality = FilterQuality.medium;
-
-        canvas.drawImageRect(img, srcRect, dstRect, imgPaint);
-        canvas.restore();
-      }
-    }
-
-    // 2. Continuous celestial ambient glow & interstellar dust lanes (ensures smooth seamless blending)
-    final nebulaGlowPaint = Paint()
-      ..color = const Color(0xFF8B5CF6).withValues(alpha: opacity * 0.28)
-      ..strokeWidth = 36.0
-      ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
-
-    final dustLanePaint = Paint()
-      ..color = const Color(0xFF38BDF8).withValues(alpha: opacity * 0.18)
-      ..strokeWidth = 14.0
-      ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-
-    final coreGlowPaint = Paint()
-      ..color = const Color(0xFFFFD166).withValues(alpha: opacity * 0.32)
-      ..strokeWidth = 8.0
-      ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-
-    Offset? prevP;
-    for (int i = 0; i < points.length; i++) {
-      final p = _project(points[i].azimuth, points[i].altitude, size);
-      if (p != null) {
-        if (prevP != null && (p - prevP).distance < size.width * 0.5) {
-          canvas.drawLine(prevP, p, nebulaGlowPaint);
-          canvas.drawLine(prevP, p, dustLanePaint);
-
-          final lDeg = (i * 5.0) % 360.0;
-          final distToCore = math.min(lDeg, 360.0 - lDeg);
-          if (distToCore <= 40.0) {
-            canvas.drawLine(prevP, p, coreGlowPaint);
-          }
-        }
-        prevP = p;
-      } else {
-        prevP = null;
-      }
-    }
-
-    // 3. Prominent Galactic Bulge halo at Sagittarius A* (Galactic Center)
-    final coreP = _project(core.azimuth, core.altitude, size);
-    if (coreP != null) {
-      final bulgePaint = Paint()
+      canvas.drawImageRect(milkyWayImage!, srcRect, dstRect, imgPaint);
+    } else {
+      // Procedural luminous cluster fallback when image is loading or in headless tests
+      final glowPaint = Paint()
         ..shader = RadialGradient(
           colors: [
-            const Color(0xFFFFE082).withValues(alpha: opacity * 0.55),
-            const Color(0xFFA855F7).withValues(alpha: opacity * 0.35),
+            const Color(0xFFFFD166).withValues(alpha: opacity * 0.7),
+            const Color(0xFFA855F7).withValues(alpha: opacity * 0.4),
             const Color(0xFF38BDF8).withValues(alpha: opacity * 0.15),
             const Color(0x00000000),
           ],
-          stops: const [0.0, 0.35, 0.65, 1.0],
-        ).createShader(Rect.fromCircle(center: coreP, radius: 55));
-      canvas.drawCircle(coreP, 55, bulgePaint);
+          stops: const [0.0, 0.35, 0.7, 1.0],
+        ).createShader(Rect.fromCenter(center: Offset.zero, width: clusterWidth, height: clusterHeight));
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: clusterWidth, height: clusterHeight * 0.6),
+        glowPaint,
+      );
     }
+    canvas.restore();
+
+    // Clean text label neatly below the galaxy cluster
+    final labelTp = TextPainter(
+      text: TextSpan(
+        text: "🌌 Milky Way Core\nAlt: ${core.altitude >= 0 ? "+" : ""}${core.altitude.toStringAsFixed(1)}° • Az: ${core.azimuth.toStringAsFixed(0)}°",
+        style: TextStyle(
+          color: const Color(0xFFF3E8FF).withValues(alpha: (opacity * 1.2).clamp(0.4, 0.95)),
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          shadows: const [Shadow(color: Colors.black, blurRadius: 6)],
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout();
+    labelTp.paint(canvas, Offset(coreP.dx - labelTp.width / 2, coreP.dy + clusterHeight * 0.5 + 8));
   }
 
   void _drawMilkyWayArch(Canvas canvas, Size size, List<TrajectoryPointData> points) {
