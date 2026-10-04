@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -106,10 +107,33 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   bool _showConstellations = true;
   bool _showMeteors = true;
 
+  Timer? _snapshotTimer;
+
   @override
   void initState() {
     super.initState();
     _recalculateEphemeris();
+    // Celestial positions barely move; refresh the static snapshot every 5 min.
+    _snapshotTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      if (!mounted || !_isLiveTime) return;
+      setState(() {
+        final now = DateTime.now();
+        if (now.year != _selectedDate.year || now.month != _selectedDate.month || now.day != _selectedDate.day) {
+          _selectedDate = now;
+          _minuteOfDay = now.hour * 60 + now.minute;
+          _recalculateEphemeris();
+        } else {
+          _minuteOfDay = now.hour * 60 + now.minute;
+          _updateCurrentTimePos();
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _snapshotTimer?.cancel();
+    super.dispose();
   }
 
   void _recalculateEphemeris() {

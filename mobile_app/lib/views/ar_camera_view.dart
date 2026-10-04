@@ -100,7 +100,7 @@ class _ARCameraViewState extends State<ARCameraView> {
 
   Future<void> _loadMilkyWayImage() async {
     try {
-      final data = await rootBundle.load('assets/images/milky_way.jpg');
+      final data = await rootBundle.load('assets/images/milkyway.png');
       final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
       final frame = await codec.getNextFrame();
       if (mounted) {
@@ -168,16 +168,37 @@ class _ARCameraViewState extends State<ARCameraView> {
 
     _sensorListener = () {
       if (!_isDragging && mounted) {
-        setState(() {
-          _heading = sensorService.heading.value;
-          _pitch = sensorService.pitch.value;
-          _roll = sensorService.roll.value;
-        });
+        // Sticky deadband: the sky is static, so ignore sensor noise below the
+        // threshold; beyond it, follow the device continuously (no snapping).
+        final h = _stickyAngle(_heading, sensorService.heading.value, _poseDeadbandDeg, wrap: true);
+        final p = _stickyAngle(_pitch, sensorService.pitch.value, _poseDeadbandDeg);
+        final r = _stickyAngle(_roll, sensorService.roll.value, _poseDeadbandDeg * 1.5);
+        if (h != _heading || p != _pitch || r != _roll) {
+          setState(() {
+            _heading = h;
+            _pitch = p;
+            _roll = r;
+          });
+        }
       }
     };
     sensorService.heading.addListener(_sensorListener!);
     sensorService.pitch.addListener(_sensorListener!);
     sensorService.roll.addListener(_sensorListener!);
+  }
+
+  static const double _poseDeadbandDeg = 0.35;
+
+  /// Returns [current] unless [target] is further than [dead] degrees away,
+  /// in which case it trails the target by exactly [dead] degrees.
+  static double _stickyAngle(double current, double target, double dead, {bool wrap = false}) {
+    var d = target - current;
+    if (wrap) {
+      d = ((d + 540.0) % 360.0) - 180.0;
+    }
+    if (d.abs() <= dead) return current;
+    final next = current + d - (d > 0 ? dead : -dead);
+    return wrap ? (next % 360.0 + 360.0) % 360.0 : next;
   }
 
   @override
@@ -220,7 +241,8 @@ class _ARCameraViewState extends State<ARCameraView> {
             _buildSimulatedSky(),
 
           // 2. AR Celestial CustomPainter
-          CustomPaint(
+          RepaintBoundary(
+            child: CustomPaint(
             painter: AROverlayPainter(
               heading: _heading,
               pitch: _pitch,
@@ -245,6 +267,7 @@ class _ARCameraViewState extends State<ARCameraView> {
               milkyWayMode: widget.milkyWayMode,
               milkyWayOpacity: widget.milkyWayOpacity,
             ),
+          ),
           ),
 
           // 3. Floating Quick-Filter Chips in AR HUD
