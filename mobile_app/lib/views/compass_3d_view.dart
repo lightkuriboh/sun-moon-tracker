@@ -526,8 +526,8 @@ class Compass3DPainter extends CustomPainter {
     final sinP = math.sin(pR);
 
     final x2 = x1;
-    final y2 = y1 * cosP - z1 * sinP;
-    final z2 = y1 * sinP + z1 * cosP;
+    final y2 = y1 * cosP + z1 * sinP;
+    final z2 = -y1 * sinP + z1 * cosP;
 
     // 3. Roll rotation around line of sight
     final rR = roll * math.pi / 180.0;

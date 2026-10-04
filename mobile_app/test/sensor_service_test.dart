@@ -254,8 +254,9 @@ void main() {
       expect(service.pitch.value, closeTo(0.0, 5.0));
     });
 
-    test('Auto-detects upside-down mount when Y < -3.5 and inverts coordinate frame', () async {
+    test('Auto-detects upside-down mount when Y < -7.5 in auto mode and inverts coordinate frame', () async {
       service.start();
+      service.setInversionMode(InversionMode.auto);
 
       // Emit upside down accelerometer event (y ~ -9.8 m/s²)
       accelController.add(AccelerometerEvent(0.0, -9.81, 0.0, DateTime.now()));
@@ -290,10 +291,16 @@ void main() {
 
     test('InversionMode tri-state and manual lock ignores accelerometer auto-detection', () async {
       service.start();
-      expect(service.inversionMode.value, InversionMode.auto);
+      expect(service.inversionMode.value, InversionMode.normal);
       expect(service.isUpsideDown.value, isFalse);
 
-      // Auto detects upside-down
+      // In Normal mode, upside down accelerometer readings do NOT auto-flip
+      accelController.add(AccelerometerEvent(0.0, -9.81, 0.0, DateTime.now()));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(service.isUpsideDown.value, isFalse);
+
+      // Set to Auto mode: now it auto-detects upside-down
+      service.setInversionMode(InversionMode.auto);
       accelController.add(AccelerometerEvent(0.0, -9.81, 0.0, DateTime.now()));
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(service.isUpsideDown.value, isTrue);

@@ -396,7 +396,7 @@ class SensorService {
   final ValueNotifier<bool> isAvailable = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isUpsideDown = ValueNotifier<bool>(false);
   final ValueNotifier<InversionMode> inversionMode =
-      ValueNotifier<InversionMode>(InversionMode.auto);
+      ValueNotifier<InversionMode>(InversionMode.normal);
 
   bool get autoDetectUpsideDown => inversionMode.value == InversionMode.auto;
   set autoDetectUpsideDown(bool value) {
@@ -530,9 +530,9 @@ class SensorService {
       if (mag < 0.5) return; // Ignore free-fall
 
       if (inversionMode.value == InversionMode.auto) {
-        // Hysteresis: flip to upside-down when Y < -3.5 m/s²
+        // Hysteresis: flip to upside-down when Y < -7.5 m/s² (phone held completely upside down)
         // flip back to upright when Y > 3.5 m/s²
-        if (event.y < -3.5 && !isUpsideDown.value) {
+        if (event.y < -7.5 && !isUpsideDown.value) {
           _applyInversion(true);
         } else if (event.y > 3.5 && isUpsideDown.value) {
           _applyInversion(false);

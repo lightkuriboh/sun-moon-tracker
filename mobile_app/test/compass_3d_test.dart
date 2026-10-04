@@ -345,5 +345,28 @@ void main() {
     await tester.pump();
     expect(arOpenedPicker, isTrue);
   });
+
+  testWidgets('Compass3DSphere renders without inversion at zenith and upright angles', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 300,
+            height: 300,
+            child: Compass3DSphere(
+              sunPosition: sunPos,
+              moonPosition: moonPos,
+              sunTrajectory: sunTraj,
+              moonTrajectory: moonTraj,
+              heading: 0.0,
+              pitch: 90.0, // Upright: Zenith top, Nadir bottom
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(Compass3DSphere), findsOneWidget);
+  });
 }
 
