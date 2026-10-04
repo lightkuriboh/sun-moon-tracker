@@ -7,6 +7,7 @@ import 'engine/engine_ffi.dart';
 import 'models/ephemeris_models.dart';
 import 'models/meteor_shower.dart';
 import 'services/feature_gate_service.dart';
+import 'services/sensor_service.dart';
 import 'views/ar_camera_view.dart';
 import 'views/ephemeris_cards_view.dart';
 import 'views/compass_3d_view.dart';
@@ -106,6 +107,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   double _milkyWayOpacity = 0.65;
   bool _showConstellations = true;
   bool _showMeteors = true;
+  bool _show3DCompass = true;
 
   Timer? _snapshotTimer;
 
@@ -534,6 +536,21 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                               });
                             },
                           ),
+                          if (_showMilkyWay && _milkyWayMode == MilkyWayDisplayMode.virtual) ...[
+                            const SizedBox(width: 4),
+                            _buildFilterPill(
+                              label: "✨ ${(_milkyWayOpacity * 100).round()}%",
+                              isSelected: true,
+                              activeColor: const Color(0xFF38BDF8),
+                              onTap: () {
+                                setState(() {
+                                  double next = _milkyWayOpacity + 0.25;
+                                  if (next > 1.05) next = 0.35;
+                                  _milkyWayOpacity = next;
+                                });
+                              },
+                            ),
+                          ],
                         ],
                         if (FeatureGateService().isEnabled('constellations')) ...[
                           const SizedBox(width: 6),
@@ -588,6 +605,42 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                             },
                           ),
                         ],
+                        if (_currentTabIndex == 0) ...[
+                          const SizedBox(width: 6),
+                          _buildFilterPill(
+                            label: "🧭 3D Compass",
+                            isSelected: _show3DCompass,
+                            activeColor: const Color(0xFF10B981),
+                            onTap: () {
+                              setState(() {
+                                _show3DCompass = !_show3DCompass;
+                              });
+                            },
+                          ),
+                          const SizedBox(width: 6),
+                          ValueListenableBuilder<InversionMode>(
+                            valueListenable: SensorService().inversionMode,
+                            builder: (context, invMode, _) {
+                              return ValueListenableBuilder<bool>(
+                                valueListenable: SensorService().isUpsideDown,
+                                builder: (context, isUpsideDown, _) {
+                                  return _buildFilterPill(
+                                    label: invMode == InversionMode.auto
+                                        ? (isUpsideDown ? "🔄 Auto (Inv)" : "📱 Auto")
+                                        : (invMode == InversionMode.inverted
+                                            ? "🔄 Inverted"
+                                            : "📱 Normal"),
+                                    isSelected: isUpsideDown,
+                                    activeColor: const Color(0xFF10B981),
+                                    onTap: () {
+                                      SensorService().cycleInversionMode();
+                                    },
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -617,6 +670,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   showMilkyWay: _showMilkyWay,
                   showConstellations: _showConstellations,
                   showMeteors: _showMeteors,
+                  show3DCompass: _show3DCompass,
+                  onToggle3DCompass: (val) {
+                    setState(() {
+                      _show3DCompass = val;
+                    });
+                  },
                   onToggleSun: (val) {
                     setState(() {
                       _showSun = val;

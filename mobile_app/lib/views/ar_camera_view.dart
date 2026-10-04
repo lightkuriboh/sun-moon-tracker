@@ -30,6 +30,7 @@ class ARCameraView extends StatefulWidget {
   final bool showGrid;
   final MilkyWayDisplayMode milkyWayMode;
   final double milkyWayOpacity;
+  final bool show3DCompass;
   final ValueChanged<bool>? onToggleSun;
   final ValueChanged<bool>? onToggleMoon;
   final ValueChanged<bool>? onToggleMilkyWay;
@@ -37,6 +38,7 @@ class ARCameraView extends StatefulWidget {
   final ValueChanged<double>? onMilkyWayOpacityChanged;
   final ValueChanged<bool>? onToggleConstellations;
   final ValueChanged<bool>? onToggleMeteors;
+  final ValueChanged<bool>? onToggle3DCompass;
   final VoidCallback? onOpenConstellationPicker;
 
   const ARCameraView({
@@ -57,6 +59,7 @@ class ARCameraView extends StatefulWidget {
     this.showConstellations = true,
     this.showMeteors = true,
     this.showGrid = true,
+    this.show3DCompass = true,
     this.milkyWayMode = MilkyWayDisplayMode.virtual,
     this.milkyWayOpacity = 0.65,
     this.onToggleSun,
@@ -66,6 +69,7 @@ class ARCameraView extends StatefulWidget {
     this.onMilkyWayOpacityChanged,
     this.onToggleConstellations,
     this.onToggleMeteors,
+    this.onToggle3DCompass,
     this.onOpenConstellationPicker,
   });
 
@@ -83,14 +87,10 @@ class _ARCameraViewState extends State<ARCameraView> {
   double _pitch = 10.0;    // 0 = horizon, 90 = zenith, -90 = nadir
   double _roll = 0.0;
   bool _isDragging = false;
-  bool _show3DCompass = true;
+  bool get _show3DCompass => widget.show3DCompass;
   bool _expand3DCompass = false;
-  bool _isUpsideDown = false;
-  InversionMode _inversionMode = InversionMode.auto;
 
   VoidCallback? _sensorListener;
-  VoidCallback? _upsideDownListener;
-  VoidCallback? _inversionModeListener;
 
   @override
   void initState() {
@@ -163,26 +163,6 @@ class _ARCameraViewState extends State<ARCameraView> {
   void _initSensors() {
     final sensorService = SensorService();
     sensorService.start();
-    _isUpsideDown = sensorService.isUpsideDown.value;
-    _inversionMode = sensorService.inversionMode.value;
-
-    _upsideDownListener = () {
-      if (mounted) {
-        setState(() {
-          _isUpsideDown = sensorService.isUpsideDown.value;
-        });
-      }
-    };
-    sensorService.isUpsideDown.addListener(_upsideDownListener!);
-
-    _inversionModeListener = () {
-      if (mounted) {
-        setState(() {
-          _inversionMode = sensorService.inversionMode.value;
-        });
-      }
-    };
-    sensorService.inversionMode.addListener(_inversionModeListener!);
 
     _sensorListener = () {
       if (!_isDragging && mounted) {
@@ -222,12 +202,6 @@ class _ARCameraViewState extends State<ARCameraView> {
   @override
   void dispose() {
     final sensorService = SensorService();
-    if (_upsideDownListener != null) {
-      sensorService.isUpsideDown.removeListener(_upsideDownListener!);
-    }
-    if (_inversionModeListener != null) {
-      sensorService.inversionMode.removeListener(_inversionModeListener!);
-    }
     if (_sensorListener != null) {
       sensorService.heading.removeListener(_sensorListener!);
       sensorService.pitch.removeListener(_sensorListener!);
@@ -289,132 +263,7 @@ class _ARCameraViewState extends State<ARCameraView> {
           ),
           ),
 
-          // 3. Floating Quick-Filter Chips in AR HUD
-          Positioned(
-            top: 16,
-            right: 16,
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              alignment: WrapAlignment.end,
-              children: [
-                _buildARFilterChip(
-                  label: "☀️ Sun",
-                  active: widget.showSun,
-                  activeColor: const Color(0xFFFFB703),
-                  onTap: () {
-                    widget.onToggleSun?.call(!widget.showSun);
-                  },
-                ),
-                _buildARFilterChip(
-                  label: "🌙 Moon",
-                  active: widget.showMoon,
-                  activeColor: const Color(0xFF38BDF8),
-                  onTap: () {
-                    widget.onToggleMoon?.call(!widget.showMoon);
-                  },
-                ),
-                _buildARFilterChip(
-                  label: "🌌 Milky Way",
-                  active: widget.showMilkyWay,
-                  activeColor: const Color(0xFFA855F7),
-                  onTap: () {
-                    widget.onToggleMilkyWay?.call(!widget.showMilkyWay);
-                  },
-                ),
-                if (widget.showMilkyWay) ...[
-                  _buildARFilterChip(
-                    label: widget.milkyWayMode == MilkyWayDisplayMode.virtual
-                        ? "🌌 Virtual"
-                        : "🟣 Purple Line",
-                    active: true,
-                    activeColor: widget.milkyWayMode == MilkyWayDisplayMode.virtual
-                        ? const Color(0xFFA855F7)
-                        : const Color(0xFFE879F9),
-                    onTap: () {
-                      final next = widget.milkyWayMode == MilkyWayDisplayMode.virtual
-                          ? MilkyWayDisplayMode.line
-                          : MilkyWayDisplayMode.virtual;
-                      widget.onMilkyWayModeChanged?.call(next);
-                    },
-                  ),
-                  if (widget.milkyWayMode == MilkyWayDisplayMode.virtual)
-                    _buildARFilterChip(
-                      label: "✨ ${(widget.milkyWayOpacity * 100).round()}%",
-                      active: true,
-                      activeColor: const Color(0xFF38BDF8),
-                      onTap: () {
-                        double next = widget.milkyWayOpacity + 0.25;
-                        if (next > 1.05) next = 0.35;
-                        widget.onMilkyWayOpacityChanged?.call(next);
-                      },
-                    ),
-                ],
-                _buildARFilterChip(
-                  label: "✨ Stars",
-                  active: widget.showConstellations,
-                  activeColor: const Color(0xFF38BDF8),
-                  onTap: () {
-                    widget.onToggleConstellations?.call(!widget.showConstellations);
-                  },
-                ),
-                _buildARFilterChip(
-                  label: "☄️ Meteors",
-                  active: widget.showMeteors,
-                  activeColor: const Color(0xFFF59E0B),
-                  onTap: () {
-                    widget.onToggleMeteors?.call(!widget.showMeteors);
-                  },
-                ),
-                _buildARFilterChip(
-                  label: _inversionMode == InversionMode.auto
-                      ? (_isUpsideDown ? "🔄 Auto (Inv)" : "📱 Auto")
-                      : (_inversionMode == InversionMode.inverted
-                          ? "🔄 Inverted"
-                          : "📱 Normal"),
-                  active: _isUpsideDown,
-                  activeColor: const Color(0xFF10B981),
-                  onTap: () {
-                    final sensorService = SensorService();
-                    sensorService.cycleInversionMode();
-                  },
-                ),
-                if (widget.onOpenConstellationPicker != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: GestureDetector(
-                      onTap: widget.onOpenConstellationPicker,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A).withValues(alpha: 0.8),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.tune, size: 12, color: Color(0xFF38BDF8)),
-                            SizedBox(width: 4),
-                            Text("Pick", style: TextStyle(color: Color(0xFF38BDF8), fontSize: 11, fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                _buildARFilterChip(
-                  label: "🧭 3D Compass",
-                  active: _show3DCompass,
-                  activeColor: const Color(0xFF10B981),
-                  onTap: () {
-                    setState(() {
-                      _show3DCompass = !_show3DCompass;
-                    });
-                  },
-                ),
-              ],
-            ),
-          ),
+
 
           // 4. Floating 3D Spherical Compass in AR mode
           if (_show3DCompass)
@@ -499,43 +348,7 @@ class _ARCameraViewState extends State<ARCameraView> {
     );
   }
 
-  Widget _buildARFilterChip({
-    required String label,
-    required bool active,
-    required Color activeColor,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? activeColor.withValues(alpha: 0.25) : const Color(0x990F172A),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: active ? activeColor : Colors.white24,
-            width: active ? 1.5 : 1.0,
-          ),
-          boxShadow: active
-              ? [
-                  BoxShadow(
-                    color: activeColor.withValues(alpha: 0.3),
-                    blurRadius: 8,
-                  )
-                ]
-              : null,
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? Colors.white : Colors.white60,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
+
 
   Widget _buildSimulatedSky() {
     return Container(

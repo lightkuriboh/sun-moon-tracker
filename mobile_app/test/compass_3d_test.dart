@@ -30,6 +30,16 @@ void main() {
     TrajectoryPointData(hour: 23, minute: 0, timeStr: "23:00", azimuth: 180, altitude: 45, isAboveHorizon: true),
   ];
 
+  const moonPhase = MoonPhaseData(
+    phaseType: 4,
+    name: "Full Moon",
+    illuminationFraction: 0.99,
+    illuminationPercent: 99,
+    ageDays: 14.8,
+    daysToFullMoon: 29.5,
+    daysToNewMoon: 14.8,
+  );
+
   testWidgets('Compass3DView renders 3D sphere, controls, and data cards', (WidgetTester tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -133,7 +143,7 @@ void main() {
     expect(find.text('Flat Top-Down Compass Face (Phone Flat Face Up)'), findsOneWidget);
   });
 
-  testWidgets('ARCameraView includes 3D compass overlay and toggle chip', (WidgetTester tester) async {
+  testWidgets('ARCameraView includes 3D compass overlay controlled by show3DCompass', (WidgetTester tester) async {
     const moonPhase = MoonPhaseData(
       phaseType: 4,
       name: "Full Moon",
@@ -155,28 +165,35 @@ void main() {
             moonTrajectory: moonTraj,
             currentTimeStr: "12:00",
             currentMinuteOfDay: 720,
+            show3DCompass: true,
           ),
         ),
       ),
     );
 
-    // Verify 3D Compass toggle chip exists in AR HUD
-    expect(find.text('🧭 3D Compass'), findsOneWidget);
-
-    // Verify floating 3D Compass sphere is rendered in AR view
+    // Verify floating 3D Compass sphere is rendered in AR view when enabled
     expect(find.byType(Compass3DSphere), findsOneWidget);
 
-    // Toggle 3D compass off
-    await tester.tap(find.text('🧭 3D Compass'));
-    await tester.pump();
+    // Re-pump with show3DCompass = false
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ARCameraView(
+            sunPosition: sunPos,
+            moonPosition: moonPos,
+            moonPhase: moonPhase,
+            sunTrajectory: sunTraj,
+            moonTrajectory: moonTraj,
+            currentTimeStr: "12:00",
+            currentMinuteOfDay: 720,
+            show3DCompass: false,
+          ),
+        ),
+      ),
+    );
 
     // 3D Compass overlay should now be hidden
     expect(find.byType(Compass3DSphere), findsNothing);
-
-    // Toggle back on
-    await tester.tap(find.text('🧭 3D Compass'));
-    await tester.pump();
-    expect(find.byType(Compass3DSphere), findsOneWidget);
   });
 
   testWidgets('Compass3DView and ARCameraView support Milky Way display and toggles', (WidgetTester tester) async {
@@ -244,7 +261,7 @@ void main() {
       ),
     );
 
-    expect(find.text('🌌 Milky Way'), findsOneWidget);
+    expect(find.byType(ARCameraView), findsOneWidget);
   });
 
   testWidgets('Compass3DView and ARCameraView support constellation rendering and picker triggers', (WidgetTester tester) async {
@@ -296,19 +313,6 @@ void main() {
     expect(openedPicker, isTrue);
 
     // Verify in ARCameraView
-    bool arOpenedPicker = false;
-    bool toggledStars = false;
-
-    const moonPhase = MoonPhaseData(
-      phaseType: 4,
-      name: "Full Moon",
-      illuminationFraction: 0.99,
-      illuminationPercent: 99,
-      ageDays: 14.8,
-      daysToFullMoon: 29.5,
-      daysToNewMoon: 14.8,
-    );
-
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -321,29 +325,12 @@ void main() {
             currentTimeStr: "21:00",
             constellations: const [testConstellation],
             showConstellations: true,
-            onToggleConstellations: (val) {
-              toggledStars = true;
-            },
-            onOpenConstellationPicker: () {
-              arOpenedPicker = true;
-            },
           ),
         ),
       ),
     );
 
-    expect(find.text('✨ Stars'), findsOneWidget);
-    expect(find.text('Pick'), findsOneWidget);
-
-    // Tap Stars chip
-    await tester.tap(find.text('✨ Stars'));
-    await tester.pump();
-    expect(toggledStars, isTrue);
-
-    // Tap Pick button
-    await tester.tap(find.text('Pick'));
-    await tester.pump();
-    expect(arOpenedPicker, isTrue);
+    expect(find.byType(ARCameraView), findsOneWidget);
   });
 
   testWidgets('Compass3DSphere renders without inversion at zenith and upright angles', (WidgetTester tester) async {
