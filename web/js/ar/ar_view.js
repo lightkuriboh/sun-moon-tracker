@@ -181,68 +181,57 @@ export class ARView {
                     this.attachOrientationListeners();
                     return true;
                 }
+                console.warn("DeviceOrientation permission not granted:", response);
                 return false;
             } catch (err) {
                 console.warn("DeviceOrientation permission error:", err);
                 return false;
             }
         } else {
-            // Android & Desktop
+            // Android & Desktop (no permission API needed)
             this.attachOrientationListeners();
             return true;
         }
     }
 
     attachOrientationListeners() {
+        if (this._listenersAttached) return;
+        this._listenersAttached = true;
+
         // Absolute orientation on Android
         if ('ondeviceorientationabsolute' in window) {
             window.addEventListener('deviceorientationabsolute', (e) => this.handleOrientation(e, true), true);
         }
-        // Standard fallback
+        // Standard fallback (and iOS Safari)
         window.addEventListener('deviceorientation', (e) => this.handleOrientation(e, false), true);
     }
 
     handleOrientation(e, isAbsolute) {
-        if (e.alpha === null) return;
+        if (e.alpha === null && e.beta === null && e.gamma === null && e.webkitCompassHeading === undefined) return;
         this.gyroAvailable = true;
 
-        let compassHeading = null; // null = cannot determine heading from this event
+        let compassHeading = null;
 
-        // iOS provides webkitCompassHeading directly (always North-referenced)
-        if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null) {
+        // iOS provides webkitCompassHeading directly (always North-referenced, 0=N, 90=E, 180=S, 270=W)
+        if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null && !isNaN(e.webkitCompassHeading)) {
             compassHeading = e.webkitCompassHeading;
         } else if (isAbsolute || e.absolute) {
             // deviceorientationabsolute: alpha is measured clockwise from North
-            compassHeading = 360 - e.alpha; // convert to clockwise azimuth
-        } else {
-            // Standard (non-absolute) deviceorientation: alpha is relative to an
-            // ARBITRARY reference set when the sensor first activates.
-            this.compassUnavailable = true;
-            console.warn(
-                'ARView: deviceorientation is not absolute — heading cannot be '
-                + 'determined. Try deviceorientationabsolute or iOS webkitCompassHeading.'
-            );
+            if (e.alpha !== null && !isNaN(e.alpha)) {
+                compassHeading = (360 - e.alpha) % 360;
+            }
+        } else if (e.alpha !== null && !isNaN(e.alpha)) {
+            // Relative fallback
+            compassHeading = (360 - e.alpha) % 360;
         }
 
-        // Device Pitch & Inversion Detection
-        let devicePitch = 0;
-        const beta = e.beta || 0;
-        const gamma = e.gamma || 0;
-        let isUpsideDownNow = false;
+        // Screen orientation angle (portrait = 0, landscape-left = 90, landscape-right = -90 / 270)
+        const screenAngle = (window.screen?.orientation?.angle !== undefined)
+            ? window.screen.orientation.angle
+            : (window.orientation || 0);
 
-        if (window.orientation === 90 || window.orientation === -90) {
-            // Landscape
-            devicePitch = gamma;
-        } else if (window.orientation === 180 || (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type === 'portrait-secondary')) {
-            // Portrait upside-down
-            isUpsideDownNow = true;
-            devicePitch = -(beta + 90);
-        } else {
-            // Portrait: looking straight ahead is beta = 90.
-            // Tilt up toward zenith: beta > 90, or pitch = beta - 90
-            devicePitch = beta - 90;
-        }
-
+        // Device upside-down mount detection
+        const isUpsideDownNow = (window.orientation === 180 || (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type === 'portrait-secondary'));
         if (this.isUpsideDown !== isUpsideDownNow) {
             this.isUpsideDown = isUpsideDownNow;
             this.heading = (this.heading + 180) % 360;
@@ -255,27 +244,65 @@ export class ARView {
 
         if (compassHeading !== null) {
             this.compassUnavailable = false;
-            // Apply manual calibration offset
-            compassHeading = (compassHeading + this.calibrationOffset + 360) % 360;
-            if (this.isUpsideDown) {
-                compassHeading = (compassHeading + 180) % 360;
+            // Adjust heading for landscape rotation and manual calibration
+            let adjustedHeading = compassHeading + this.calibrationOffset;
+            if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null) {
+                // On iOS, webkitCompassHeading is relative to device top; rotate if in landscape
+                adjustedHeading += screenAngle;
             }
+            if (this.isUpsideDown) {
+                adjustedHeading = (adjustedHeading + 180) % 360;
+            }
+            adjustedHeading = (adjustedHeading + 3600) % 360;
 
             if (!this._compassInitialized) {
-                // Snap immediately on the very first valid reading so the overlay
-                // doesn't lerp in from the 180° default over several frames.
-                this.heading = compassHeading;
-                this.targetHeading = compassHeading;
-                this._prevRawHeading = compassHeading;
-                this._candidateSpikeH = compassHeading;
+                this.heading = adjustedHeading;
+                this.targetHeading = adjustedHeading;
+                this._prevRawHeading = adjustedHeading;
+                this._candidateSpikeH = adjustedHeading;
                 this._compassInitialized = true;
             } else {
-                this.targetHeading = compassHeading;
+                this.targetHeading = adjustedHeading;
             }
+        } else {
+            this.compassUnavailable = true;
         }
 
-        this.targetPitch = Math.max(-85, Math.min(85, devicePitch));
-        this.targetRoll = gamma;
+        // Robust 3D Pitch & Roll Calculation
+        // In the W3C device coordinate frame (+X right, +Y top, +Z screen outward):
+        // Rear camera vector is [0, 0, -1].
+        // When rotated by Tait-Bryan Z-X-Y angles (alpha, beta, gamma),
+        // the world Z component of the rear camera vector is:
+        // camZ = -cos(beta) * cos(gamma)
+        // This is invariant to alpha and handles iOS Euler-angle inversions cleanly!
+        const beta = e.beta || 0;
+        const gamma = e.gamma || 0;
+        const degToRad = Math.PI / 180.0;
+        const radToDeg = 180.0 / Math.PI;
+
+        const bRad = beta * degToRad;
+        const gRad = gamma * degToRad;
+
+        // World vertical component of the rear camera forward vector
+        const camZ = -Math.cos(bRad) * Math.cos(gRad);
+        const clampedZ = Math.max(-1.0, Math.min(1.0, camZ));
+        let pitch = Math.asin(clampedZ) * radToDeg;
+        if (this.isUpsideDown) {
+            pitch = -pitch;
+        }
+
+        // Roll calculation around screen normal
+        let roll = gamma;
+        if (screenAngle === 90) {
+            roll = beta - 90;
+        } else if (screenAngle === -90 || screenAngle === 270) {
+            roll = -(beta - 90);
+        } else if (screenAngle === 180) {
+            roll = -gamma;
+        }
+
+        this.targetPitch = Math.max(-85, Math.min(85, pitch));
+        this.targetRoll = roll;
     }
 
     updateOrientationSmoothly() {
@@ -432,6 +459,7 @@ export class ARView {
 
     /**
      * Project spherical coordinates (Azimuth, Altitude) to Screen (X, Y)
+     * Uses true pinhole perspective with square pixels
      */
     projectToScreen(azimuth, altitude) {
         // Delta azimuth relative to camera heading
@@ -442,42 +470,63 @@ export class ARView {
         // Delta altitude relative to camera pitch
         const dAlt = altitude - this.pitch;
 
-        // Check if point is behind the camera (> 90 degrees away in azimuth or altitude)
+        // Check if point is behind camera (> 95° away in azimuth or altitude)
         if (Math.abs(dAz) > 95 || Math.abs(dAlt) > 85) {
             return { visible: false, x: 0, y: 0 };
         }
 
         const fovH_rad = (this.fovH * Math.PI) / 180.0;
-        const fovV_rad = fovH_rad * (this.height / this.width);
-
         const dAz_rad = (dAz * Math.PI) / 180.0;
         const dAlt_rad = (dAlt * Math.PI) / 180.0;
 
-        // Pinhole projection
-        const xNorm = Math.tan(dAz_rad) / Math.tan(fovH_rad / 2.0);
-        const yNorm = Math.tan(dAlt_rad) / Math.tan(fovV_rad / 2.0);
+        // Physical focal length in pixels: f_px = (width / 2) / tan(fovH / 2)
+        const f_px = (this.width / 2.0) / Math.tan(fovH_rad / 2.0);
 
         // Convert to canvas pixels (screen center = (width/2, height/2))
-        let screenX = (this.width / 2) + xNorm * (this.width / 2);
-        let screenY = (this.height / 2) - yNorm * (this.height / 2);
+        let screenX = (this.width / 2.0) + f_px * Math.tan(dAz_rad);
+        let screenY = (this.height / 2.0) - f_px * Math.tan(dAlt_rad);
 
         // Apply roll rotation if phone is tilted horizontally
         if (Math.abs(this.roll) > 1.0) {
             const rollRad = (this.roll * Math.PI) / 180.0;
-            const cx = this.width / 2;
-            const cy = this.height / 2;
+            const cx = this.width / 2.0;
+            const cy = this.height / 2.0;
             const dx = screenX - cx;
             const dy = screenY - cy;
             screenX = cx + dx * Math.cos(-rollRad) - dy * Math.sin(-rollRad);
             screenY = cy + dx * Math.sin(-rollRad) + dy * Math.cos(-rollRad);
         }
 
-        // Visible if roughly within bounds (+ margin for labels)
-        const margin = 120;
+        // Visible if roughly within bounds (+ margin for smooth line transitions & tags)
+        const margin = 160;
         const visible = (screenX >= -margin && screenX <= this.width + margin &&
                          screenY >= -margin && screenY <= this.height + margin);
 
         return { visible, x: screenX, y: screenY, dAz, dAlt };
+    }
+
+    drawVideoFrame() {
+        const vw = this.video.videoWidth;
+        const vh = this.video.videoHeight;
+        if (!vw || !vh) {
+            this.drawSimulatedSky();
+            return;
+        }
+
+        // Center-crop "cover" to fill the canvas without aspect ratio distortion
+        const videoAspect = vw / vh;
+        const canvasAspect = this.width / this.height;
+        let sx = 0, sy = 0, sw = vw, sh = vh;
+
+        if (videoAspect > canvasAspect) {
+            sw = vh * canvasAspect;
+            sx = (vw - sw) / 2.0;
+        } else {
+            sh = vw / canvasAspect;
+            sy = (vh - sh) / 2.0;
+        }
+
+        this.ctx.drawImage(this.video, sx, sy, sw, sh, 0, 0, this.width, this.height);
     }
 
     render() {
@@ -485,8 +534,12 @@ export class ARView {
         const ctx = this.ctx;
         ctx.clearRect(0, 0, this.width, this.height);
 
-        // If camera is OFF, render simulated landscape sky dome background
-        if (!this.cameraActive) {
+        // If camera is ON and has decoded frames, draw video feed directly onto the canvas.
+        // This guarantees the celestial lines & HUD are ALWAYS rendered on top of the camera feed
+        // and cannot be occluded by iOS Safari native AVPlayer compositor layers!
+        if (this.cameraActive && this.video && this.video.readyState >= 2) {
+            this.drawVideoFrame();
+        } else {
             this.drawSimulatedSky();
         }
 
@@ -551,32 +604,44 @@ export class ARView {
         const pitchSteps = [0, 15, 30, 45, 60, -15, -30];
 
         for (const p of pitchSteps) {
+            // Only draw if within reasonable viewing range
+            if (Math.abs(p - this.pitch) > 75) continue;
+
             const isZero = (p === 0);
             ctx.beginPath();
-            ctx.strokeStyle = isZero ? 'rgba(56, 189, 248, 0.65)' : 'rgba(255, 255, 255, 0.12)';
+            ctx.strokeStyle = isZero ? 'rgba(56, 189, 248, 0.75)' : 'rgba(255, 255, 255, 0.15)';
             ctx.lineWidth = isZero ? 2 : 1;
             if (!isZero) ctx.setLineDash([4, 6]);
             else ctx.setLineDash([]);
 
-            // Draw line across current FOV
-            const leftAz = (this.heading - this.fovH / 2 + 360) % 360;
-            const rightAz = (this.heading + this.fovH / 2 + 360) % 360;
-            const ptL = this.projectToScreen(leftAz, p);
-            const ptR = this.projectToScreen(rightAz, p);
-
-            ctx.moveTo(ptL.x, ptL.y);
-            ctx.lineTo(ptR.x, ptR.y);
+            // Sample line across current FOV + extra margin for roll
+            const span = this.fovH * 0.9;
+            let firstPt = true;
+            for (let d = -span; d <= span; d += span / 4) {
+                const az = (this.heading + d + 3600) % 360;
+                const pt = this.projectToScreen(az, p);
+                if (firstPt) {
+                    ctx.moveTo(pt.x, pt.y);
+                    firstPt = false;
+                } else {
+                    ctx.lineTo(pt.x, pt.y);
+                }
+            }
             ctx.stroke();
 
             // Label
-            if (isZero) {
-                ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
-                ctx.font = '600 11px system-ui, -apple-system, sans-serif';
-                ctx.fillText('HORIZON 0°', 16, ptL.y - 6);
-            } else if (Math.abs(p) <= 45) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-                ctx.font = '500 10px monospace';
-                ctx.fillText(`${p > 0 ? '+' : ''}${p}°`, 20, ptL.y - 4);
+            const labelAz = (this.heading - this.fovH * 0.42 + 3600) % 360;
+            const labelPt = this.projectToScreen(labelAz, p);
+            if (labelPt.visible) {
+                if (isZero) {
+                    ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
+                    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+                    ctx.fillText('HORIZON 0°', Math.max(16, labelPt.x), labelPt.y - 6);
+                } else if (Math.abs(p) <= 45) {
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+                    ctx.font = '500 10px monospace';
+                    ctx.fillText(`${p > 0 ? '+' : ''}${p}°`, Math.max(16, labelPt.x), labelPt.y - 4);
+                }
             }
         }
         ctx.restore();
@@ -652,30 +717,37 @@ export class ARView {
 
         // 1. Draw glowing curve segments
         ctx.beginPath();
-        let first = true;
-        let lastX = 0, lastY = 0;
+        let isDrawing = false;
+        let lastPt = null;
+        let lastProj = null;
 
         for (let i = 0; i < points.length; ++i) {
             const pt = points[i];
             const proj = this.projectToScreen(pt.azimuth, pt.altitude);
 
             if (proj.visible) {
-                if (first) {
-                    ctx.moveTo(proj.x, proj.y);
-                    first = false;
-                } else {
-                    // Check if segment does not wrap crazily around screen edge
-                    if (Math.hypot(proj.x - lastX, proj.y - lastY) < this.width * 0.7) {
-                        ctx.lineTo(proj.x, proj.y);
-                    } else {
-                        ctx.moveTo(proj.x, proj.y);
+                let wrapped = false;
+                if (lastPt) {
+                    let dAzDiff = Math.abs(pt.azimuth - lastPt.azimuth);
+                    if (dAzDiff > 180) dAzDiff = 360 - dAzDiff;
+                    // Detect boundary wrap jumps
+                    if (dAzDiff > 30 || (lastProj && Math.hypot(proj.x - lastProj.x, proj.y - lastProj.y) > Math.hypot(this.width, this.height) * 0.95)) {
+                        wrapped = true;
                     }
                 }
-                lastX = proj.x;
-                lastY = proj.y;
+
+                if (!isDrawing || wrapped) {
+                    ctx.moveTo(proj.x, proj.y);
+                    isDrawing = true;
+                } else {
+                    ctx.lineTo(proj.x, proj.y);
+                }
+                lastProj = proj;
             } else {
-                first = true;
+                isDrawing = false;
+                lastProj = null;
             }
+            lastPt = pt;
         }
 
         ctx.strokeStyle = colorMain;
@@ -726,6 +798,7 @@ export class ARView {
 
         ctx.restore();
     }
+
 
     drawSun(sun) {
         const proj = this.projectToScreen(sun.azimuth, sun.altitude);
