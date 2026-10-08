@@ -88,6 +88,33 @@
                 const tip = AstronomyEngine.getPhotographyTip(2.0, 0.5, false);
                 if (!tip.title.includes("Golden Hour")) throw new Error("Expected golden hour tip");
             }
+        },
+        {
+            name: "3D Quaternion Euler Composition & Continuous Flips",
+            run: async () => {
+                const { quatFromW3CEuler, quatMultiply, quatRotate } = await import('../js/ar/quat.js');
+                const qCamToDev = [1, 0, 0, 0];
+                const qStandard = quatMultiply(quatFromW3CEuler(0, 120, 0), qCamToDev);
+                const qFlipped = quatMultiply(quatFromW3CEuler(180, 60, 180), qCamToDev);
+                const v1 = quatRotate(qStandard, [0, 0, 1]);
+                const v2 = quatRotate(qFlipped, [0, 0, 1]);
+                if (Math.abs(v1[1] - v2[1]) > 1e-4 || Math.abs(v1[2] - v2[2]) > 1e-4) {
+                    throw new Error("Euler flip continuity failed");
+                }
+            }
+        },
+        {
+            name: "AR 3D Spherical to Screen Pinhole Projection",
+            run: async () => {
+                const { quatFromHeadingPitch, quatInverse, quatRotate, enuVectorFromAzAlt } = await import('../js/ar/quat.js');
+                const qCam = quatFromHeadingPitch(180, 10);
+                const invQ = quatInverse(qCam);
+                const vENU = enuVectorFromAzAlt(180, 10);
+                const vCam = quatRotate(invQ, vENU);
+                if (Math.abs(vCam[0]) > 1e-4 || Math.abs(vCam[1]) > 1e-4 || Math.abs(vCam[2] - 1.0) > 1e-4) {
+                    throw new Error("Center optical axis alignment failed");
+                }
+            }
         }
     ];
 

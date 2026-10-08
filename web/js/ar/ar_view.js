@@ -1,7 +1,11 @@
 /**
  * ARView - Augmented Reality Camera & Celestial Sky Projection Engine
  * Projects Sun and Moon trajectories onto live video stream or 360° virtual dome
+ * with quaternion sensor fusion, true 3D pinhole camera projection, and SLERP smoothing.
  */
+
+import { OrientationFusion } from './orientation_fusion.js';
+import { quatRotate, enuVectorFromAzAlt, shortestAngleDeg } from './quat.js';
 
 export class ARView {
     constructor(canvasId, videoId) {
@@ -14,57 +18,16 @@ export class ARView {
         this.stream = null;
         this.facingMode = 'environment'; // Back camera
 
-        // Orientation angles (degrees)
-        this.heading = 180; // Azimuth: 0 = N, 90 = E, 180 = S, 270 = W
-        this.pitch = 10;    // Tilt: 0 = horizon, 90 = zenith (sky), -90 = nadir (ground)
-        this.roll = 0;      // Bank rotation
+        // Sensor Fusion Engine
+        this.fusion = new OrientationFusion();
 
-        // Target angles for smooth interpolation
-        this.targetHeading = 180;
-        this.targetPitch = 10;
-        this.targetRoll = 0;
-        this.smoothingFactor = 0.18;
-        this._compassInitialized = false; // snap on first valid compass reading
-
-        // 3-Stage Multi-Stage Adaptive Smoothing Filter (Section 1.2)
-        this.deadbandMin = 0.08;
-        this.deadbandMax = 0.30;
-        this.spikeRejectThreshold = 30.0;
-        this.alphaMin = 0.06;
-        this.alphaMax = 0.25;
-        this.velocityLow = 2.0;
-        this.velocityHigh = 15.0;
-        this.overshootDamp = 0.5;
-
-        this._prevRawHeading = 180;
-        this._prevRawPitch = 10;
-        this._prevRawRoll = 0;
-        this._prevVelocityH = 0;
-        this._prevVelocityP = 0;
-        this._prevVelocityR = 0;
-        this._recentSpeedH = 0;
-        this._recentSpeedP = 0;
-        this._recentSpeedR = 0;
-        this.spikeConfirmCount = 3;
-        this._spikeCountH = 0;
-        this._candidateSpikeH = 180;
-        this._spikeCountP = 0;
-        this._candidateSpikeP = 10;
-        this._spikeCountR = 0;
-        this._candidateSpikeR = 0;
-        this.isUpsideDown = false;
-        this._lastSmoothTime = (typeof performance !== 'undefined') ? performance.now() : Date.now();
-        this.compassUnavailable = false; // Section 1.1-D1
-
-        // Camera Field of View (horizontal degrees)
-        this.fovH = 65.0; // Typical mobile wide lens
-        this.calibrationOffset = 0.0; // Manual compass offset adjustment
+        // Base Camera Field of View (horizontal degrees for virtual 360° mode)
+        this.fovH = 65.0;
 
         // Manual drag fallback (when gyro or camera is inactive/desktop)
         this.isDragging = false;
         this.lastPointerX = 0;
         this.lastPointerY = 0;
-        this.gyroAvailable = false;
 
         // Overlays visibility
         this.showSunPath = true;
@@ -82,8 +45,27 @@ export class ARView {
 
         this.initEvents();
         this.resize();
+
         window.addEventListener('resize', () => this.resize());
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', () => this.resize());
+        }
     }
+
+    // Dynamic Getters/Setters for compatibility with UI callers
+    get heading() { return this.fusion.heading; }
+    set heading(val) { this.fusion.manualHeading = val; }
+
+    get pitch() { return this.fusion.pitch; }
+    set pitch(val) { this.fusion.manualPitch = val; }
+
+    get roll() { return this.fusion.roll; }
+
+    get gyroAvailable() { return this.fusion.gyroAvailable; }
+    get compassUnavailable() { return !this.fusion.compassAvailable; }
+
+    get calibrationOffset() { return this.fusion.calibrationOffset; }
+    set calibrationOffset(val) { this.fusion.calibrationOffset = val; }
 
     get showSun() { return this.showSunPath; }
     set showSun(val) { this.showSunPath = val; }
@@ -91,7 +73,7 @@ export class ARView {
     set showMoon(val) { this.showMoonPath = val; }
 
     initEvents() {
-        // Drag to rotate sky (Desktop / fallback)
+        // Drag to rotate sky (Desktop / fallback / manual nudge)
         this.canvas.addEventListener('pointerdown', (e) => {
             this.isDragging = true;
             this.lastPointerX = e.clientX;
@@ -105,17 +87,27 @@ export class ARView {
             this.lastPointerX = e.clientX;
             this.lastPointerY = e.clientY;
 
-            // Sensitivity: dragging full width rotates ~90 degrees
-            const degPerPxX = this.fovH / (this.canvas.width || 1);
-            const degPerPxY = (this.fovH * (this.canvas.height / (this.canvas.width || 1))) / (this.canvas.height || 1);
+            const f_px = this.getFocalLengthPixels();
+            // Convert pixel displacement to angular rotation
+            const dHeading = Math.atan2(dx, f_px) * (180.0 / Math.PI);
+            const dPitch = Math.atan2(dy, f_px) * (180.0 / Math.PI);
 
-            this.targetHeading = (this.targetHeading - dx * degPerPxX + 360) % 360;
-            this.targetPitch = Math.max(-85, Math.min(85, this.targetPitch + dy * degPerPxY));
-            this.heading = this.targetHeading;
-            this.pitch = this.targetPitch;
+            if (this.fusion.gyroAvailable) {
+                // In gyro mode, dragging nudges yaw offset
+                this.fusion.nudgeYaw(dHeading);
+            } else {
+                // In desktop mode, rotate heading and pitch directly
+                const newH = (this.fusion.manualHeading - dHeading + 360.0) % 360.0;
+                const newP = Math.max(-85.0, Math.min(85.0, this.fusion.manualPitch + dPitch));
+                this.fusion.setManualPose(newH, newP);
+            }
         });
 
         window.addEventListener('pointerup', () => {
+            this.isDragging = false;
+        });
+
+        window.addEventListener('pointercancel', () => {
             this.isDragging = false;
         });
     }
@@ -125,8 +117,8 @@ export class ARView {
         const rect = this.canvas.getBoundingClientRect();
         this.width = rect.width || window.innerWidth;
         this.height = rect.height || window.innerHeight;
-        this.canvas.width = this.width * dpr;
-        this.canvas.height = this.height * dpr;
+        this.canvas.width = Math.round(this.width * dpr);
+        this.canvas.height = Math.round(this.height * dpr);
         this.ctx.setTransform(1, 0, 0, 1, 0, 0);
         this.ctx.scale(dpr, dpr);
     }
@@ -173,336 +165,72 @@ export class ARView {
     }
 
     async requestDeviceOrientation() {
-        // iOS 13+ permission request
-        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-            try {
-                const response = await DeviceOrientationEvent.requestPermission();
-                if (response === 'granted') {
-                    this.attachOrientationListeners();
-                    return true;
-                }
-                console.warn("DeviceOrientation permission not granted:", response);
-                return false;
-            } catch (err) {
-                console.warn("DeviceOrientation permission error:", err);
-                return false;
-            }
-        } else {
-            // Android & Desktop (no permission API needed)
-            this.attachOrientationListeners();
-            return true;
-        }
-    }
-
-    attachOrientationListeners() {
-        if (this._listenersAttached) return;
-        this._listenersAttached = true;
-
-        // Absolute orientation on Android
-        if ('ondeviceorientationabsolute' in window) {
-            window.addEventListener('deviceorientationabsolute', (e) => this.handleOrientation(e, true), true);
-        }
-        // Standard fallback (and iOS Safari)
-        window.addEventListener('deviceorientation', (e) => this.handleOrientation(e, false), true);
-    }
-
-    handleOrientation(e, isAbsolute) {
-        if (e.alpha === null && e.beta === null && e.gamma === null && e.webkitCompassHeading === undefined) return;
-        this.gyroAvailable = true;
-
-        let compassHeading = null;
-
-        // iOS provides webkitCompassHeading directly (always North-referenced, 0=N, 90=E, 180=S, 270=W)
-        if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null && !isNaN(e.webkitCompassHeading)) {
-            compassHeading = e.webkitCompassHeading;
-        } else if (isAbsolute || e.absolute) {
-            // deviceorientationabsolute: alpha is measured clockwise from North
-            if (e.alpha !== null && !isNaN(e.alpha)) {
-                compassHeading = (360 - e.alpha) % 360;
-            }
-        } else if (e.alpha !== null && !isNaN(e.alpha)) {
-            // Relative fallback
-            compassHeading = (360 - e.alpha) % 360;
-        }
-
-        // Screen orientation angle (portrait = 0, landscape-left = 90, landscape-right = -90 / 270)
-        const screenAngle = (window.screen?.orientation?.angle !== undefined)
-            ? window.screen.orientation.angle
-            : (window.orientation || 0);
-
-        // Device upside-down mount detection
-        const isUpsideDownNow = (window.orientation === 180 || (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type === 'portrait-secondary'));
-        if (this.isUpsideDown !== isUpsideDownNow) {
-            this.isUpsideDown = isUpsideDownNow;
-            this.heading = (this.heading + 180) % 360;
-            this.targetHeading = (this.targetHeading + 180) % 360;
-            this._prevRawHeading = (this._prevRawHeading + 180) % 360;
-            this._candidateSpikeH = (this._candidateSpikeH + 180) % 360;
-            this._spikeCountH = 0;
-            this._prevVelocityH = 0;
-        }
-
-        if (compassHeading !== null) {
-            this.compassUnavailable = false;
-            // Adjust heading for landscape rotation and manual calibration
-            let adjustedHeading = compassHeading + this.calibrationOffset;
-            if (e.webkitCompassHeading !== undefined && e.webkitCompassHeading !== null) {
-                // On iOS, webkitCompassHeading is relative to device top; rotate if in landscape
-                adjustedHeading += screenAngle;
-            }
-            if (this.isUpsideDown) {
-                adjustedHeading = (adjustedHeading + 180) % 360;
-            }
-            adjustedHeading = (adjustedHeading + 3600) % 360;
-
-            if (!this._compassInitialized) {
-                this.heading = adjustedHeading;
-                this.targetHeading = adjustedHeading;
-                this._prevRawHeading = adjustedHeading;
-                this._candidateSpikeH = adjustedHeading;
-                this._compassInitialized = true;
-            } else {
-                this.targetHeading = adjustedHeading;
-            }
-        } else {
-            this.compassUnavailable = true;
-        }
-
-        // Robust 3D Pitch & Roll Calculation
-        // In the W3C device coordinate frame (+X right, +Y top, +Z screen outward):
-        // Rear camera vector is [0, 0, -1].
-        // When rotated by Tait-Bryan Z-X-Y angles (alpha, beta, gamma),
-        // the world Z component of the rear camera vector is:
-        // camZ = -cos(beta) * cos(gamma)
-        // This is invariant to alpha and handles iOS Euler-angle inversions cleanly!
-        const beta = e.beta || 0;
-        const gamma = e.gamma || 0;
-        const degToRad = Math.PI / 180.0;
-        const radToDeg = 180.0 / Math.PI;
-
-        const bRad = beta * degToRad;
-        const gRad = gamma * degToRad;
-
-        // World vertical component of the rear camera forward vector
-        const camZ = -Math.cos(bRad) * Math.cos(gRad);
-        const clampedZ = Math.max(-1.0, Math.min(1.0, camZ));
-        let pitch = Math.asin(clampedZ) * radToDeg;
-        if (this.isUpsideDown) {
-            pitch = -pitch;
-        }
-
-        // Roll calculation around screen normal
-        let roll = gamma;
-        if (screenAngle === 90) {
-            roll = beta - 90;
-        } else if (screenAngle === -90 || screenAngle === 270) {
-            roll = -(beta - 90);
-        } else if (screenAngle === 180) {
-            roll = -gamma;
-        }
-
-        this.targetPitch = Math.max(-85, Math.min(85, pitch));
-        this.targetRoll = roll;
-    }
-
-    updateOrientationSmoothly() {
-        if (!this.gyroAvailable) return;
-
-        const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
-        const dt = Math.max(0.005, (now - this._lastSmoothTime) / 1000.0);
-        this._lastSmoothTime = now;
-
-        // Stage 1: Jitter Gate on target angles (spike reject & deadband)
-        let dRawH = this.targetHeading - this._prevRawHeading;
-        while (dRawH > 180) dRawH -= 360;
-        while (dRawH < -180) dRawH += 360;
-
-        const dRawP = this.targetPitch - this._prevRawPitch;
-        const dRawR = this.targetRoll - this._prevRawRoll;
-
-        const instantSpeedH = Math.abs(dRawH) / dt;
-        const instantSpeedP = Math.abs(dRawP) / dt;
-        const instantSpeedR = Math.abs(dRawR) / dt;
-
-        this._recentSpeedH = this._recentSpeedH * 0.8 + instantSpeedH * 0.2;
-        this._recentSpeedP = this._recentSpeedP * 0.8 + instantSpeedP * 0.2;
-        this._recentSpeedR = this._recentSpeedR * 0.8 + instantSpeedR * 0.2;
-
-        // Heading spike rejection with re-acquisition
-        let filteredTargetH = this.targetHeading;
-        if (Math.abs(dRawH) > this.spikeRejectThreshold) {
-            let dCandH = this.targetHeading - this._candidateSpikeH;
-            while (dCandH > 180) dCandH -= 360;
-            while (dCandH < -180) dCandH += 360;
-
-            if (this._spikeCountH > 0 && Math.abs(dCandH) < 10.0) {
-                this._spikeCountH++;
-            } else {
-                this._spikeCountH = 1;
-                this._candidateSpikeH = this.targetHeading;
-            }
-
-            if (this._spikeCountH >= this.spikeConfirmCount) {
-                filteredTargetH = this.targetHeading;
-                this._prevRawHeading = this.targetHeading;
-                this._spikeCountH = 0;
-            } else {
-                filteredTargetH = this._prevRawHeading;
-            }
-        } else {
-            this._spikeCountH = 0;
-            this._prevRawHeading = this.targetHeading;
-        }
-
-        // Pitch spike rejection with re-acquisition
-        let filteredTargetP = this.targetPitch;
-        if (Math.abs(dRawP) > this.spikeRejectThreshold) {
-            const dCandP = Math.abs(this.targetPitch - this._candidateSpikeP);
-            if (this._spikeCountP > 0 && dCandP < 10.0) {
-                this._spikeCountP++;
-            } else {
-                this._spikeCountP = 1;
-                this._candidateSpikeP = this.targetPitch;
-            }
-
-            if (this._spikeCountP >= this.spikeConfirmCount) {
-                filteredTargetP = this.targetPitch;
-                this._prevRawPitch = this.targetPitch;
-                this._spikeCountP = 0;
-            } else {
-                filteredTargetP = this._prevRawPitch;
-            }
-        } else {
-            this._spikeCountP = 0;
-            this._prevRawPitch = this.targetPitch;
-        }
-
-        // Roll spike rejection with re-acquisition
-        let filteredTargetR = this.targetRoll;
-        if (Math.abs(dRawR) > this.spikeRejectThreshold) {
-            const dCandR = Math.abs(this.targetRoll - this._candidateSpikeR);
-            if (this._spikeCountR > 0 && dCandR < 10.0) {
-                this._spikeCountR++;
-            } else {
-                this._spikeCountR = 1;
-                this._candidateSpikeR = this.targetRoll;
-            }
-
-            if (this._spikeCountR >= this.spikeConfirmCount) {
-                filteredTargetR = this.targetRoll;
-                this._prevRawRoll = this.targetRoll;
-                this._spikeCountR = 0;
-            } else {
-                filteredTargetR = this._prevRawRoll;
-            }
-        } else {
-            this._spikeCountR = 0;
-            this._prevRawRoll = this.targetRoll;
-        }
-
-        // Per-axis Adaptive Deadband
-        const speedNormH = Math.min(1.0, Math.max(0.0, this._recentSpeedH / 5.0));
-        const speedNormP = Math.min(1.0, Math.max(0.0, this._recentSpeedP / 5.0));
-        const speedNormR = Math.min(1.0, Math.max(0.0, this._recentSpeedR / 5.0));
-
-        const deadbandH = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNormH;
-        const deadbandP = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNormP;
-        const deadbandR = this.deadbandMax + (this.deadbandMin - this.deadbandMax) * speedNormR;
-
-        let dSmoothedH = filteredTargetH - this.heading;
-        while (dSmoothedH > 180) dSmoothedH -= 360;
-        while (dSmoothedH < -180) dSmoothedH += 360;
-
-        if (Math.abs(dSmoothedH) < deadbandH) {
-            filteredTargetH = this.heading;
-            dSmoothedH = 0;
-        }
-        if (Math.abs(filteredTargetP - this.pitch) < deadbandP) {
-            filteredTargetP = this.pitch;
-        }
-        if (Math.abs(filteredTargetR - this.roll) < deadbandR) {
-            filteredTargetR = this.roll;
-        }
-
-        // Stage 2: Adaptive EMA per-axis
-        const tH = Math.min(1.0, Math.max(0.0, (this._recentSpeedH - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
-        const tP = Math.min(1.0, Math.max(0.0, (this._recentSpeedP - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
-        const tR = Math.min(1.0, Math.max(0.0, (this._recentSpeedR - this.velocityLow) / (this.velocityHigh - this.velocityLow)));
-
-        const alphaH = this.alphaMin + (this.alphaMax - this.alphaMin) * tH;
-        const alphaP = this.alphaMin + (this.alphaMax - this.alphaMin) * tP;
-        const alphaR = this.alphaMin + (this.alphaMax - this.alphaMin) * tR;
-
-        let velH = dSmoothedH * alphaH;
-        let velP = (filteredTargetP - this.pitch) * alphaP;
-        let velR = (filteredTargetR - this.roll) * alphaR;
-
-        // Stage 3: Velocity Damping (overshoot prevention)
-        if (this._prevVelocityH !== 0 && (velH > 0) !== (this._prevVelocityH > 0)) {
-            velH *= this.overshootDamp;
-        }
-        if (this._prevVelocityP !== 0 && (velP > 0) !== (this._prevVelocityP > 0)) {
-            velP *= this.overshootDamp;
-        }
-        if (this._prevVelocityR !== 0 && (velR > 0) !== (this._prevVelocityR > 0)) {
-            velR *= this.overshootDamp;
-        }
-
-        this._prevVelocityH = velH;
-        this._prevVelocityP = velP;
-        this._prevVelocityR = velR;
-
-        this.heading = (this.heading + velH + 360) % 360;
-        this.pitch = Math.max(-85, Math.min(85, this.pitch + velP));
-        this.roll = Math.max(-90, Math.min(90, this.roll + velR));
+        return await this.fusion.requestPermission();
     }
 
     /**
-     * Project spherical coordinates (Azimuth, Altitude) to Screen (X, Y)
-     * Uses true pinhole perspective with square pixels
+     * Computes the optical focal length in canvas pixels.
+     * When camera is active, accurately matches the camera's physical sensor
+     * aspect ratio and center-crop scale to eliminate drifting.
+     */
+    getFocalLengthPixels() {
+        const vw = this.video?.videoWidth;
+        const vh = this.video?.videoHeight;
+
+        if (this.cameraActive && vw && vh) {
+            // Standard smartphone main wide lens has ~68° FOV along the long sensor edge
+            const fovMajorRad = (68.0 * Math.PI) / 180.0;
+            const videoLong = Math.max(vw, vh);
+            const f_video = (videoLong * 0.5) / Math.tan(fovMajorRad * 0.5);
+
+            // Scale factor applied during cover-crop onto canvas
+            const scale = Math.max(this.width / vw, this.height / vh);
+            return f_video * scale;
+        }
+
+        // Virtual 360° dome fallback
+        const fovRad = (this.fovH * Math.PI) / 180.0;
+        return (this.width * 0.5) / Math.tan(fovRad * 0.5);
+    }
+
+    /**
+     * Project spherical celestial coordinates (Azimuth, Altitude) to Screen (X, Y).
+     * Uses true 3D pinhole camera perspective with quaternion rotation.
+     *
+     * @param {number} azimuth  - Compass azimuth degrees (0=N, 90=E, 180=S, 270=W)
+     * @param {number} altitude - Altitude above horizon degrees (-90 to +90)
+     * @returns {{ visible: boolean, x: number, y: number, z: number }}
      */
     projectToScreen(azimuth, altitude) {
-        // Delta azimuth relative to camera heading
-        let dAz = azimuth - this.heading;
-        while (dAz > 180) dAz -= 360;
-        while (dAz < -180) dAz += 360;
+        // 1. Convert celestial coordinates to 3D unit vector in ENU coordinates
+        const vENU = enuVectorFromAzAlt(azimuth, altitude);
 
-        // Delta altitude relative to camera pitch
-        const dAlt = altitude - this.pitch;
+        // 2. Rotate into Camera coordinate frame using the inverse camera quaternion
+        const invQ = this.fusion.getInverseQuaternion();
+        const vCam = quatRotate(invQ, vENU);
 
-        // Check if point is behind camera (> 95° away in azimuth or altitude)
-        if (Math.abs(dAz) > 95 || Math.abs(dAlt) > 85) {
-            return { visible: false, x: 0, y: 0 };
+        // 3. Camera coordinates (OpenCV pinhole convention):
+        // X points right, Y points down, Z points forward (optical axis).
+        // A point is visible only if it is in front of the camera plane (Z > 0.02)
+        if (vCam[2] <= 0.02) {
+            return { visible: false, x: 0, y: 0, z: vCam[2] };
         }
 
-        const fovH_rad = (this.fovH * Math.PI) / 180.0;
-        const dAz_rad = (dAz * Math.PI) / 180.0;
-        const dAlt_rad = (dAlt * Math.PI) / 180.0;
+        const f_px = this.getFocalLengthPixels();
+        const cx = this.width * 0.5;
+        const cy = this.height * 0.5;
 
-        // Physical focal length in pixels: f_px = (width / 2) / tan(fovH / 2)
-        const f_px = (this.width / 2.0) / Math.tan(fovH_rad / 2.0);
+        const screenX = cx + f_px * (vCam[0] / vCam[2]);
+        const screenY = cy + f_px * (vCam[1] / vCam[2]);
 
-        // Convert to canvas pixels (screen center = (width/2, height/2))
-        let screenX = (this.width / 2.0) + f_px * Math.tan(dAz_rad);
-        let screenY = (this.height / 2.0) - f_px * Math.tan(dAlt_rad);
-
-        // Apply roll rotation if phone is tilted horizontally
-        if (Math.abs(this.roll) > 1.0) {
-            const rollRad = (this.roll * Math.PI) / 180.0;
-            const cx = this.width / 2.0;
-            const cy = this.height / 2.0;
-            const dx = screenX - cx;
-            const dy = screenY - cy;
-            screenX = cx + dx * Math.cos(-rollRad) - dy * Math.sin(-rollRad);
-            screenY = cy + dx * Math.sin(-rollRad) + dy * Math.cos(-rollRad);
-        }
-
-        // Visible if roughly within bounds (+ margin for smooth line transitions & tags)
+        // Boundary margin for smooth line transitions and pill labels
         const margin = 160;
-        const visible = (screenX >= -margin && screenX <= this.width + margin &&
-                         screenY >= -margin && screenY <= this.height + margin);
+        const visible = (
+            screenX >= -margin && screenX <= this.width + margin &&
+            screenY >= -margin && screenY <= this.height + margin
+        );
 
-        return { visible, x: screenX, y: screenY, dAz, dAlt };
+        return { visible, x: screenX, y: screenY, z: vCam[2] };
     }
 
     drawVideoFrame() {
@@ -520,45 +248,45 @@ export class ARView {
 
         if (videoAspect > canvasAspect) {
             sw = vh * canvasAspect;
-            sx = (vw - sw) / 2.0;
+            sx = (vw - sw) * 0.5;
         } else {
             sh = vw / canvasAspect;
-            sy = (vh - sh) / 2.0;
+            sy = (vh - sh) * 0.5;
         }
 
         this.ctx.drawImage(this.video, sx, sy, sw, sh, 0, 0, this.width, this.height);
     }
 
     render() {
-        this.updateOrientationSmoothly();
+        // Smoothly update orientation quaternion via SLERP
+        this.fusion.update();
+
         const ctx = this.ctx;
         ctx.clearRect(0, 0, this.width, this.height);
 
-        // If camera is ON and has decoded frames, draw video feed directly onto the canvas.
-        // This guarantees the celestial lines & HUD are ALWAYS rendered on top of the camera feed
-        // and cannot be occluded by iOS Safari native AVPlayer compositor layers!
+        // 1. Background video stream or virtual sky dome
         if (this.cameraActive && this.video && this.video.readyState >= 2) {
             this.drawVideoFrame();
         } else {
             this.drawSimulatedSky();
         }
 
-        // 1. Grid, Horizon, and Cardinal tape
+        // 2. Grid, Horizon, and Cardinal tape
         if (this.showGrid) {
             this.drawHorizonAndPitchLadder();
             this.drawCompassTape();
         }
 
-        // 2. Trajectories
+        // 3. Trajectories
         if (this.showSunPath && this.sunTrajectory.length > 0) {
-            this.drawTrajectory(this.sunTrajectory, '#ffb703', '#fb8500', 'sun');
+            this.drawTrajectory(this.sunTrajectory, '#ffb703', 'rgba(251, 133, 0, 0.4)', 'sun');
         }
 
         if (this.showMoonPath && this.moonTrajectory.length > 0) {
-            this.drawTrajectory(this.moonTrajectory, '#38bdf8', '#818cf8', 'moon');
+            this.drawTrajectory(this.moonTrajectory, '#38bdf8', 'rgba(129, 140, 248, 0.4)', 'moon');
         }
 
-        // 3. Current Sun and Moon discs (only when active)
+        // 4. Current Sun and Moon discs
         if (this.showSunPath && this.sunPosition) {
             this.drawSun(this.sunPosition);
         }
@@ -567,18 +295,16 @@ export class ARView {
             this.drawMoon(this.moonPosition, this.moonPhase);
         }
 
-        // 4. Center Crosshair HUD
+        // 5. Center Reticle HUD
         this.drawReticle();
     }
 
     drawSimulatedSky() {
         const ctx = this.ctx;
-        // Pitch-dependent sky gradient
         const horizonProj = this.projectToScreen(this.heading, 0);
-        const horizonY = horizonProj.y;
+        const horizonY = horizonProj.visible ? horizonProj.y : (this.height * 0.5);
 
         const grad = ctx.createLinearGradient(0, 0, 0, this.height);
-        // Deep obsidian indigo night fading to twilight at horizon
         grad.addColorStop(0, '#040711');
         grad.addColorStop(0.45, '#0a1428');
         grad.addColorStop(0.55, '#122344');
@@ -600,45 +326,47 @@ export class ARView {
         const ctx = this.ctx;
         ctx.save();
 
-        // Draw pitch lines at 0° (Horizon), +15°, +30°, +45°, +60°
         const pitchSteps = [0, 15, 30, 45, 60, -15, -30];
 
         for (const p of pitchSteps) {
-            // Only draw if within reasonable viewing range
             if (Math.abs(p - this.pitch) > 75) continue;
 
             const isZero = (p === 0);
             ctx.beginPath();
-            ctx.strokeStyle = isZero ? 'rgba(56, 189, 248, 0.75)' : 'rgba(255, 255, 255, 0.15)';
+            ctx.strokeStyle = isZero ? 'rgba(56, 189, 248, 0.85)' : 'rgba(255, 255, 255, 0.18)';
             ctx.lineWidth = isZero ? 2 : 1;
             if (!isZero) ctx.setLineDash([4, 6]);
             else ctx.setLineDash([]);
 
-            // Sample line across current FOV + extra margin for roll
-            const span = this.fovH * 0.9;
+            // Sample altitude circle across visible azimuth span in 3D
+            const span = 85.0;
             let firstPt = true;
-            for (let d = -span; d <= span; d += span / 4) {
-                const az = (this.heading + d + 3600) % 360;
+            for (let d = -span; d <= span; d += 3.5) {
+                const az = (this.heading + d + 3600.0) % 360.0;
                 const pt = this.projectToScreen(az, p);
-                if (firstPt) {
-                    ctx.moveTo(pt.x, pt.y);
-                    firstPt = false;
+                if (pt.visible) {
+                    if (firstPt) {
+                        ctx.moveTo(pt.x, pt.y);
+                        firstPt = false;
+                    } else {
+                        ctx.lineTo(pt.x, pt.y);
+                    }
                 } else {
-                    ctx.lineTo(pt.x, pt.y);
+                    firstPt = true;
                 }
             }
             ctx.stroke();
 
             // Label
-            const labelAz = (this.heading - this.fovH * 0.42 + 3600) % 360;
+            const labelAz = (this.heading - 35.0 + 3600.0) % 360.0;
             const labelPt = this.projectToScreen(labelAz, p);
             if (labelPt.visible) {
                 if (isZero) {
-                    ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
+                    ctx.fillStyle = 'rgba(56, 189, 248, 0.95)';
                     ctx.font = '600 11px system-ui, -apple-system, sans-serif';
                     ctx.fillText('HORIZON 0°', Math.max(16, labelPt.x), labelPt.y - 6);
                 } else if (Math.abs(p) <= 45) {
-                    ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
                     ctx.font = '500 10px monospace';
                     ctx.fillText(`${p > 0 ? '+' : ''}${p}°`, Math.max(16, labelPt.x), labelPt.y - 4);
                 }
@@ -663,48 +391,62 @@ export class ARView {
             { label: 'NW', az: 315, major: false },
         ];
 
-        // Draw ticks every 10 degrees
+        const f_px = this.getFocalLengthPixels();
+        const cx = this.width * 0.5;
+
+        // Draw ticks every 10 degrees along top compass tape
         for (let az = 0; az < 360; az += 10) {
-            const proj = this.projectToScreen(az, this.pitch);
-            if (!proj.visible) continue;
+            const dAz = shortestAngleDeg(az, this.heading);
+            if (Math.abs(dAz) > 55.0) continue;
+
+            const x = cx + f_px * Math.tan(dAz * (Math.PI / 180.0));
+            if (x < -20 || x > this.width + 20) continue;
 
             const isMajor = (az % 30 === 0);
             ctx.beginPath();
             ctx.strokeStyle = isMajor ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 255, 255, 0.2)';
             ctx.lineWidth = isMajor ? 1.5 : 1;
-            ctx.moveTo(proj.x, tapeY);
-            ctx.lineTo(proj.x, tapeY + (isMajor ? 12 : 6));
+            ctx.moveTo(x, tapeY);
+            ctx.lineTo(x, tapeY + (isMajor ? 12 : 6));
             ctx.stroke();
 
             if (isMajor && az % 90 !== 0) {
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
                 ctx.font = '9px monospace';
                 ctx.textAlign = 'center';
-                ctx.fillText(`${az}°`, proj.x, tapeY + 22);
+                ctx.fillText(`${az}°`, x, tapeY + 22);
             }
         }
 
         // Draw Cardinal labels
         for (const dir of directions) {
-            const proj = this.projectToScreen(dir.az, this.pitch);
-            if (!proj.visible) continue;
+            const dAz = shortestAngleDeg(dir.az, this.heading);
+            if (Math.abs(dAz) > 55.0) continue;
+
+            const x = cx + f_px * Math.tan(dAz * (Math.PI / 180.0));
+            if (x < -20 || x > this.width + 20) continue;
 
             ctx.fillStyle = dir.color || '#ffffff';
             ctx.font = dir.major ? 'bold 13px system-ui' : '11px system-ui';
             ctx.textAlign = 'center';
-            ctx.fillText(dir.label, proj.x, tapeY - 6);
+            ctx.fillText(dir.label, x, tapeY - 6);
         }
 
         // Heading digital readout
         ctx.fillStyle = '#ffffff';
         ctx.font = '600 13px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText(`${Math.round(this.heading)}°`, this.width / 2, tapeY + 28);
+        ctx.fillText(`${Math.round(this.heading)}°`, cx, tapeY + 28);
 
+        // Compass status warnings
         if (this.compassUnavailable) {
             ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
             ctx.font = '600 11px system-ui, sans-serif';
-            ctx.fillText('⚠ Compass Uncalibrated / Drag to Aim', this.width / 2, tapeY + 44);
+            ctx.fillText('⚠ Drag to Aim / Gyro Calibrating', cx, tapeY + 44);
+        } else if (this.fusion.compassAccuracy !== null && this.fusion.compassAccuracy > 25) {
+            ctx.fillStyle = 'rgba(251, 146, 60, 0.9)';
+            ctx.font = '600 11px system-ui, sans-serif';
+            ctx.fillText('⚠ Low Compass Accuracy (Wave in ∞)', cx, tapeY + 44);
         }
 
         ctx.restore();
@@ -715,55 +457,50 @@ export class ARView {
         const ctx = this.ctx;
         ctx.save();
 
-        // 1. Draw glowing curve segments
-        ctx.beginPath();
+        // 1. Draw smooth curve segments
         let isDrawing = false;
-        let lastPt = null;
         let lastProj = null;
 
+        ctx.beginPath();
         for (let i = 0; i < points.length; ++i) {
             const pt = points[i];
             const proj = this.projectToScreen(pt.azimuth, pt.altitude);
 
             if (proj.visible) {
-                let wrapped = false;
-                if (lastPt) {
-                    let dAzDiff = Math.abs(pt.azimuth - lastPt.azimuth);
-                    if (dAzDiff > 180) dAzDiff = 360 - dAzDiff;
-                    // Detect boundary wrap jumps
-                    if (dAzDiff > 30 || (lastProj && Math.hypot(proj.x - lastProj.x, proj.y - lastProj.y) > Math.hypot(this.width, this.height) * 0.95)) {
-                        wrapped = true;
-                    }
-                }
-
-                if (!isDrawing || wrapped) {
+                if (!isDrawing) {
                     ctx.moveTo(proj.x, proj.y);
                     isDrawing = true;
                 } else {
-                    ctx.lineTo(proj.x, proj.y);
+                    // Check if gap is unreasonably large across screen boundary
+                    if (lastProj && Math.hypot(proj.x - lastProj.x, proj.y - lastProj.y) > this.width * 0.9) {
+                        ctx.moveTo(proj.x, proj.y);
+                    } else {
+                        ctx.lineTo(proj.x, proj.y);
+                    }
                 }
                 lastProj = proj;
             } else {
                 isDrawing = false;
                 lastProj = null;
             }
-            lastPt = pt;
         }
 
+        // Neon Glow Pass (GPU performant: two-stroke pass instead of shadowBlur)
+        ctx.strokeStyle = colorGlow;
+        ctx.lineWidth = (type === 'sun') ? 7 : 6;
+        ctx.stroke();
+
+        // Core Line Pass
         ctx.strokeStyle = colorMain;
         ctx.lineWidth = (type === 'sun') ? 3 : 2.5;
         if (type === 'moon') ctx.setLineDash([6, 5]);
-        ctx.shadowColor = colorGlow;
-        ctx.shadowBlur = 10;
         ctx.stroke();
-        ctx.shadowBlur = 0;
 
         // 2. Draw Hourly Time Markers
         if (this.showTimeLabels) {
             ctx.setLineDash([]);
             for (let i = 0; i < points.length; ++i) {
                 const pt = points[i];
-                // Show markers every hour or at 2-hour intervals
                 if (pt.minute === 0 && pt.hour % 2 === 0) {
                     const proj = this.projectToScreen(pt.azimuth, pt.altitude);
                     if (!proj.visible) continue;
@@ -782,7 +519,7 @@ export class ARView {
                     ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
                     ctx.strokeStyle = colorMain;
                     ctx.lineWidth = 1;
-                    const pillX = proj.x - textWidth / 2 - 4;
+                    const pillX = proj.x - textWidth * 0.5 - 4;
                     const pillY = proj.y - 20;
 
                     this.roundRect(ctx, pillX, pillY, textWidth + 8, 15, 4);
@@ -798,7 +535,6 @@ export class ARView {
 
         ctx.restore();
     }
-
 
     drawSun(sun) {
         const proj = this.projectToScreen(sun.azimuth, sun.altitude);
@@ -852,7 +588,7 @@ export class ARView {
         ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
         ctx.strokeStyle = '#ffb703';
         ctx.lineWidth = 1;
-        this.roundRect(ctx, x - tw / 2 - 8, y + radius + 14, tw + 16, 20, 6);
+        this.roundRect(ctx, x - tw * 0.5 - 8, y + radius + 14, tw + 16, 20, 6);
         ctx.fill();
         ctx.stroke();
 
@@ -874,7 +610,7 @@ export class ARView {
         const y = proj.y;
         const radius = 20;
 
-        // Ethereal lunar aura
+        // Lunar aura
         const glow = ctx.createRadialGradient(x, y, radius * 0.4, x, y, radius * 2.8);
         glow.addColorStop(0, 'rgba(129, 212, 250, 0.6)');
         glow.addColorStop(0.4, 'rgba(56, 189, 248, 0.25)');
@@ -901,12 +637,10 @@ export class ARView {
 
         ctx.beginPath();
         if (isWaxing) {
-            // Bright on the right
             ctx.arc(x, y, radius, -Math.PI / 2, Math.PI / 2, false);
             const w = radius * (2 * illum - 1);
             ctx.ellipse(x, y, Math.abs(w), radius, 0, Math.PI / 2, -Math.PI / 2, w < 0);
         } else {
-            // Bright on the left
             ctx.arc(x, y, radius, Math.PI / 2, -Math.PI / 2, false);
             const w = radius * (2 * illum - 1);
             ctx.ellipse(x, y, Math.abs(w), radius, 0, -Math.PI / 2, Math.PI / 2, w < 0);
@@ -928,7 +662,7 @@ export class ARView {
         ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1;
-        this.roundRect(ctx, x - tw / 2 - 8, y + radius + 12, tw + 16, 20, 6);
+        this.roundRect(ctx, x - tw * 0.5 - 8, y + radius + 12, tw + 16, 20, 6);
         ctx.fill();
         ctx.stroke();
 
@@ -941,8 +675,8 @@ export class ARView {
 
     drawReticle() {
         const ctx = this.ctx;
-        const cx = this.width / 2;
-        const cy = this.height / 2;
+        const cx = this.width * 0.5;
+        const cy = this.height * 0.5;
         const radius = 28;
         ctx.save();
 
@@ -953,8 +687,8 @@ export class ARView {
         ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
         ctx.stroke();
 
-        // North indicator needle (pointing toward true/magnetic North)
-        const northAngle = -this.heading * Math.PI / 180.0;
+        // North indicator needle pointing toward North
+        const northAngle = (-this.heading - this.roll) * (Math.PI / 180.0);
         const tipX = cx + Math.sin(northAngle) * (radius - 2);
         const tipY = cy - Math.cos(northAngle) * (radius - 2);
         const base1X = cx + Math.sin(northAngle + 2.5) * 5;
@@ -982,7 +716,7 @@ export class ARView {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         cardinals.forEach(c => {
-            const rot = (c.angle - this.heading) * Math.PI / 180.0;
+            const rot = (c.angle - this.heading - this.roll) * (Math.PI / 180.0);
             const lx = cx + Math.sin(rot) * (radius + 9);
             const ly = cy - Math.cos(rot) * (radius + 9);
             ctx.fillStyle = c.color;
@@ -1010,6 +744,11 @@ export class ARView {
     }
 
     roundRect(ctx, x, y, width, height, radius) {
+        if (typeof ctx.roundRect === 'function') {
+            ctx.beginPath();
+            ctx.roundRect(x, y, width, height, radius);
+            return;
+        }
         ctx.beginPath();
         ctx.moveTo(x + radius, y);
         ctx.lineTo(x + width - radius, y);
