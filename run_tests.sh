@@ -38,8 +38,10 @@ node tests/test_i18n.js
 node tests/test_meteor_shower.js
 node tests/test_quat.js
 node tests/test_orientation_fusion.js
+node tests/test_declination.js
+node tests/test_sky_sphere.js
 node tests/test_ar_view.js
-echo "✓ Web PWA test suites (astronomy, field kit, feature gate, i18n, meteor shower, quat, fusion, ar view) verified successfully!"
+echo "✓ Web PWA test suites (astronomy, field kit, feature gate, i18n, meteor shower, quat, fusion, declination, sky sphere, ar view) verified successfully!"
 
 # 3. Test Flutter Mobile App
 echo ""
