@@ -197,7 +197,61 @@ void test_photography_tips() {
     auto ephem_midnight = LandscapeEngine::calculate_ephemeris(dt_midnight, hanoi);
     assert(!ephem_midnight.photography_tip.empty());
 
+    // Test specific solar altitude ranges for tip branches:
+    // Golden Hour: 0 to 6 deg
+    SolarTimes st = LandscapeEngine::calculate_solar_times(2026, 9, 25, 7.0, hanoi);
+    if (st.sunset.valid) {
+        DateTime dt_gh{2026, 9, 25, st.sunset.hour, st.sunset.minute, 0.0, 7.0};
+        auto ephem_gh = LandscapeEngine::calculate_ephemeris(dt_gh, hanoi);
+        assert(!ephem_gh.photography_tip.empty());
+    }
+
     std::cout << "  ✓ Photographic guidance generation PASSED!" << std::endl;
+}
+
+void test_c_abi_comprehensive() {
+    std::cout << "[TEST 8] Comprehensive C ABI Function Coverage..." << std::endl;
+
+    // 1. Sun & Moon position via C ABI
+    CCelestialPosition sun = landscape_calculate_sun_position(2026, 9, 25, 12, 0, 0.0, 7.0, 21.0285, 105.8542);
+    assert(sun.azimuth >= 0.0 && sun.azimuth <= 360.0);
+    assert(sun.distance > 0.0);
+
+    CCelestialPosition moon = landscape_calculate_moon_position(2026, 9, 25, 20, 0, 0.0, 7.0, 21.0285, 105.8542);
+    assert(moon.azimuth >= 0.0 && moon.azimuth <= 360.0);
+    assert(moon.distance > 0.0);
+
+    // 2. Solar & Lunar times via C ABI
+    CSolarTimes st = landscape_calculate_solar_times(2026, 9, 25, 7.0, 21.0285, 105.8542);
+    assert(st.sunrise.valid && st.sunset.valid);
+    assert(st.day_length_hours > 0.0);
+
+    CLunarTimes lt = landscape_calculate_lunar_times(2026, 9, 25, 7.0, 21.0285, 105.8542);
+    assert(lt.transit_altitude >= -90.0 && lt.transit_altitude <= 90.0);
+
+    // Polar Lunar times (always up / always down)
+    CLunarTimes lt_polar = landscape_calculate_lunar_times(2026, 6, 21, 2.0, 80.0, 15.0);
+    assert(lt_polar.always_up == 1 || lt_polar.always_down == 1 || lt_polar.moonrise.valid || lt_polar.moonset.valid);
+
+    // 3. Moon phase via C ABI
+    CMoonPhase mp = landscape_calculate_moon_phase(2026, 9, 25, 20, 0, 0.0, 7.0);
+    assert(mp.phase_type >= 0 && mp.phase_type <= 7);
+    assert(mp.illumination_fraction >= 0.0 && mp.illumination_fraction <= 1.0);
+    assert(mp.age_days >= 0.0 && mp.age_days <= 30.0);
+
+    // 4. Moon trajectory via C ABI
+    CTrajectoryPoint moon_buf[20];
+    int count = landscape_calculate_moon_trajectory(2026, 9, 25, 7.0, 21.0285, 105.8542, 60, moon_buf, 20);
+    assert(count > 0 && count <= 20);
+    assert(moon_buf[0].azimuth >= 0.0 && moon_buf[0].azimuth <= 360.0);
+
+    // Null pointer and zero-sized buffer defenses for moon trajectory
+    int zero_null = landscape_calculate_moon_trajectory(2026, 9, 25, 7.0, 21.0285, 105.8542, 60, nullptr, 20);
+    assert(zero_null == 0);
+    int zero_max = landscape_calculate_moon_trajectory(2026, 9, 25, 7.0, 21.0285, 105.8542, 60, moon_buf, 0);
+    assert(zero_max == 0);
+
+    std::cout << "  ✓ Comprehensive C ABI & engine utility tests PASSED!" << std::endl;
 }
 
 int main() {
@@ -212,7 +266,8 @@ int main() {
     test_moon_ephemeris_and_phases_comprehensive();
     test_trajectory_sampling();
     test_photography_tips();
+    test_c_abi_comprehensive();
 
-    std::cout << "\n>>> ALL 7 COMPREHENSIVE TEST SUITES PASSED! <<<\n" << std::endl;
+    std::cout << "\n>>> ALL 8 COMPREHENSIVE TEST SUITES PASSED! <<<\n" << std::endl;
     return 0;
 }

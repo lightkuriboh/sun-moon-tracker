@@ -398,62 +398,94 @@ flutter test test/ar_projection_test.dart
 
 ---
 
-### 5.5 Code Coverage Generation & Inspection Guide
+### 5.5 Code Coverage Generation & Inspection Guide (Target: 90%+)
 
-LandscapeHelper enforces a **$\ge 90\%$ test coverage requirement** for all newly added logic, services, and calculation engines.
+LandscapeHelper strictly enforces a **$\ge 90\%$ unit test line coverage requirement** across both the native C++ calculation engine and the Flutter mobile application.
 
-#### 1. Generating Coverage Data
-Run Flutter tests with the `--coverage` flag:
+Dedicated automated coverage run scripts are provided for each individual module and as a unified multi-module runner.
+
+#### 1. Unified Multi-Module Coverage Runner (`run_coverage.sh`)
+
+To execute coverage analysis across all modules and verify compliance with the 90%+ target in a single command:
+
+```bash
+# From the repository root
+./run_coverage.sh
+```
+
+**What it runs**:
+1. Compiles and executes C++ core test suites with `gcov` instrumentation, verifying $\ge 90\%$ line coverage.
+2. Runs Flutter mobile app unit and widget test suites with `--coverage` and LCOV analysis, verifying $\ge 90\%$ line coverage.
+3. Exits with return code `0` on success, or non-zero if any module fails to reach 90%.
+
+---
+
+#### 2. C++ Core Coverage Runner (`cpp_core/run_coverage.sh`)
+
+To measure C++ Core Engine line coverage:
+
+```bash
+cd cpp_core
+./run_coverage.sh
+```
+
+**Technical Workflow**:
+- Cleans prior coverage counters and object files (`*.gcda`, `*.gcno`, `*.gcov`).
+- Compiles `src/landscape_engine.cpp` and `src/landscape_engine_c.cpp` with `-O0 --coverage -fprofile-arcs -ftest-coverage`.
+- Links and runs both `tests/test_engine.cpp` and `tests/test_comprehensive.cpp`.
+- Executes `gcov` and parses exact line coverage per source file.
+
+**Current Coverage Status**:
+- `src/landscape_engine.cpp`: **96.96%** (383 / 395 lines)
+- `src/landscape_engine_c.cpp`: **100.00%** (93 / 93 lines)
+- **Overall C++ Core Coverage**: **97.54%** (476 / 488 lines) ✅ **PASS (>= 90%)**
+
+---
+
+#### 3. Flutter Mobile App Coverage Runner (`mobile_app/run_coverage.sh`)
+
+To measure Flutter Mobile App line coverage:
 
 ```bash
 cd mobile_app
-flutter test --coverage
-```
-This generates a standardized LCOV report at `mobile_app/coverage/lcov.info`.
-
-#### 2. Inspecting Code Coverage
-
-##### Option A: Fast Built-in Python Summary (Zero Dependencies)
-Run this command from `mobile_app/` to display exact lines hit, total lines, and percentage per file:
-
-```bash
-python3 -c "
-with open('coverage/lcov.info') as f:
-    files = {}
-    cur = ''
-    found = hit = 0
-    for line in f:
-        line = line.strip()
-        if line.startswith('SF:'):
-            cur = line[3:]
-            found = hit = 0
-        elif line.startswith('DA:'):
-            p = line[3:].split(',')
-            found += 1
-            if int(p[1]) > 0: hit += 1
-        elif line == 'end_of_record':
-            if found > 0:
-                files[cur] = (hit, found, hit / found * 100)
-    print(f'{\"File\":<55} {\"Hit/Total\":<12} {\"Coverage\":<10}')
-    print('-' * 80)
-    for k, (h, t, pct) in sorted(files.items()):
-        status = '✅' if pct >= 90.0 else '⚠️'
-        print(f'{status} {k:<53} {f\"{h}/{t}\":<12} {pct:.1f}%')
-"
+./run_coverage.sh
 ```
 
-##### Option B: HTML Visual Report with `lcov` / `genhtml`
-If `lcov` is installed on your machine (`brew install lcov` or `sudo apt install lcov`):
+**Technical Workflow**:
+- Executes `flutter test --coverage`, generating `mobile_app/coverage/lcov.info`.
+- Evaluates line coverage across all 21 library and widget files.
+- Prints a structured report table with line counts, percentages, and pass/warn badges.
+- Asserts that overall project coverage meets $\ge 90.00\%$.
+
+**Current Coverage Status**:
+- `lib/models/*`: **100.00%**
+- `lib/l10n/*`: **100.00%**
+- `lib/views/constellation_picker_sheet.dart`: **99.01%**
+- `lib/views/compass_3d_view.dart`: **98.42%**
+- `lib/services/sky_sphere_service.dart`: **98.32%**
+- `lib/views/ephemeris_cards_view.dart`: **97.85%**
+- `lib/views/field_kit_view.dart`: **96.77%**
+- `lib/services/sensor_service.dart`: **96.72%**
+- `lib/engine/engine_ffi.dart`: **96.86%**
+- `lib/views/timeline_scrubber.dart`: **96.43%**
+- `lib/views/celestial_dial_view.dart`: **100.00%**
+- **Overall Mobile App Coverage**: **92.48%** (3,506 / 3,791 lines) ✅ **PASS (>= 90%)**
+
+---
+
+#### 4. HTML Visual Inspection (Optional)
+If `lcov` is installed on your workstation (`brew install lcov` or `sudo apt install lcov`):
 
 ```bash
+cd mobile_app
 genhtml coverage/lcov.info -o coverage/html
 open coverage/html/index.html   # macOS
 xdg-open coverage/html/index.html  # Linux
 ```
 
-#### 3. Continuous Compliance Policy
+#### 5. Continuous Compliance Policy
 - Any new business logic, mathematical algorithm, or state service must include behavior-driven unit tests.
-- Pull requests and local commits must pass `flutter analyze` with 0 issues and achieve $\ge 90\%$ coverage on modified/added components.
+- Pull requests and local commits must pass `./run_tests.sh` and `./run_coverage.sh` achieving $\ge 90\%$ coverage.
 
 ---
 

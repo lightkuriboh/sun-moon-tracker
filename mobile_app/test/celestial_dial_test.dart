@@ -88,4 +88,39 @@ void main() {
 
     expect(find.byType(CustomPaint), findsWidgets);
   });
+
+  testWidgets('CelestialDialView renders Moon trajectory and below-horizon celestial bodies', (WidgetTester tester) async {
+    const sunPosBelow = CelestialPosition(azimuth: 240.0, altitude: -15.0, distance: 1.0, isAboveHorizon: false);
+    const moonPosBelow = CelestialPosition(azimuth: 60.0, altitude: -20.0, distance: 384400.0, isAboveHorizon: false);
+
+    const sunTrajWithBelow = [
+      TrajectoryPointData(hour: 5, minute: 0, timeStr: "05:00", azimuth: 80, altitude: -5, isAboveHorizon: false),
+      TrajectoryPointData(hour: 6, minute: 0, timeStr: "06:00", azimuth: 90, altitude: 2, isAboveHorizon: true),
+      TrajectoryPointData(hour: 7, minute: 0, timeStr: "07:00", azimuth: 100, altitude: 15, isAboveHorizon: true),
+      TrajectoryPointData(hour: 19, minute: 0, timeStr: "19:00", azimuth: 275, altitude: -2, isAboveHorizon: false),
+    ];
+
+    const moonTraj = [
+      TrajectoryPointData(hour: 18, minute: 0, timeStr: "18:00", azimuth: 100, altitude: 5, isAboveHorizon: true),
+      TrajectoryPointData(hour: 22, minute: 0, timeStr: "22:00", azimuth: 160, altitude: 45, isAboveHorizon: true),
+      TrajectoryPointData(hour: 4, minute: 0, timeStr: "04:00", azimuth: 260, altitude: -10, isAboveHorizon: false),
+    ];
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CelestialDialView(
+            sunPosition: sunPosBelow,
+            moonPosition: moonPosBelow,
+            sunTrajectory: sunTrajWithBelow,
+            moonTrajectory: moonTraj,
+            showSun: true,
+            showMoon: true,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(CustomPaint), findsWidgets);
+  });
 }

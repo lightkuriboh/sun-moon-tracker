@@ -18,7 +18,7 @@ void main() {
     });
 
     test('TimePointData formats correctly', () {
-      const tp = TimePointData(
+      final tp = TimePointData(
         hour: 6,
         minute: 5,
         second: 30,
@@ -28,12 +28,13 @@ void main() {
 
       expect(tp.hour, 6);
       expect(tp.minute, 5);
+      expect(tp.second, 30);
       expect(tp.formattedTime, "06:05");
       expect(tp.valid, isTrue);
     });
 
     test('SolarTimesData retains all photography and twilight slots', () {
-      const st = SolarTimesData(
+      final st = SolarTimesData(
         sunrise: "06:02",
         sunset: "18:12",
         solarNoon: "12:07",
@@ -59,7 +60,7 @@ void main() {
     });
 
     test('MoonPhaseData calculation properties', () {
-      const mp = MoonPhaseData(
+      final mp = MoonPhaseData(
         phaseType: 4,
         name: "Full Moon",
         illuminationFraction: 0.99,
@@ -76,7 +77,7 @@ void main() {
     });
 
     test('TrajectoryPointData validates format', () {
-      const pt = TrajectoryPointData(
+      final pt = TrajectoryPointData(
         hour: 14,
         minute: 30,
         timeStr: "14:30",
@@ -85,6 +86,8 @@ void main() {
         isAboveHorizon: true,
       );
 
+      expect(pt.hour, 14);
+      expect(pt.minute, 30);
       expect(pt.timeStr, "14:30");
       expect(pt.azimuth, 220.5);
       expect(pt.altitude, 45.2);
@@ -92,7 +95,7 @@ void main() {
     });
 
     test('ObserverLocation coordinates', () {
-      const loc = ObserverLocation(
+      final loc = ObserverLocation(
         name: "Mt. Fuji",
         latitude: 35.3606,
         longitude: 138.7274,
@@ -130,6 +133,76 @@ void main() {
       expect(MilkyWayDisplayMode.values, contains(MilkyWayDisplayMode.virtual));
       expect(MilkyWayDisplayMode.values, contains(MilkyWayDisplayMode.line));
       expect(MilkyWayDisplayMode.values.length, 2);
+    });
+
+    test('LunarTimesData instantiates and preserves values', () {
+      const lt = LunarTimesData(
+        moonrise: "18:30",
+        moonset: "05:45",
+        transit: "00:15",
+        transitAltitude: 62.5,
+        alwaysUp: false,
+        alwaysDown: false,
+      );
+      expect(lt.moonrise, "18:30");
+      expect(lt.moonset, "05:45");
+      expect(lt.transit, "00:15");
+      expect(lt.transitAltitude, 62.5);
+      expect(lt.alwaysUp, isFalse);
+      expect(lt.alwaysDown, isFalse);
+    });
+
+    test('Constellation models instantiate and preserve values', () {
+      const starDef = ConstellationStarDef(
+        name: "Betelgeuse",
+        raHours: 5.92,
+        decDeg: 7.41,
+        magnitude: 0.5,
+      );
+      expect(starDef.name, "Betelgeuse");
+      expect(starDef.raHours, 5.92);
+      expect(starDef.decDeg, 7.41);
+      expect(starDef.magnitude, 0.5);
+
+      const constDef = ConstellationDef(
+        id: "orion",
+        name: "Orion",
+        englishName: "The Hunter",
+        category: "Iconic",
+        description: "Prominent winter constellation",
+        stars: [starDef],
+        lines: [[0, 0]],
+      );
+      expect(constDef.id, "orion");
+      expect(constDef.name, "Orion");
+      expect(constDef.stars.length, 1);
+
+      const star = ConstellationStar(
+        name: "Betelgeuse",
+        azimuth: 120.0,
+        altitude: 45.0,
+        magnitude: 0.5,
+        isAboveHorizon: true,
+      );
+      expect(star.name, "Betelgeuse");
+      expect(star.azimuth, 120.0);
+      expect(star.altitude, 45.0);
+      expect(star.isAboveHorizon, isTrue);
+
+      const constData = ConstellationData(
+        id: "orion",
+        name: "Orion",
+        englishName: "The Hunter",
+        category: "Iconic",
+        description: "Prominent winter constellation",
+        stars: [star],
+        lines: [[0, 0]],
+        centerAzimuth: 120.0,
+        centerAltitude: 45.0,
+        isAnyStarAboveHorizon: true,
+      );
+      expect(constData.id, "orion");
+      expect(constData.isAnyStarAboveHorizon, isTrue);
     });
   });
 }

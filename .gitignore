@@ -1,11 +1,19 @@
 # C++ build artifacts and test binaries
 cpp_core/test_engine
 cpp_core/test_comprehensive
+cpp_core/test_engine_cov
+cpp_core/test_comp_cov
 cpp_core/*.so
 cpp_core/*.dylib
 cpp_core/*.dll
 cpp_core/*.o
 cpp_core/*.a
+cpp_core/*.gcda
+cpp_core/*.gcno
+cpp_core/*.gcov
+*.gcda
+*.gcno
+*.gcov
 
 # Flutter & Dart artifacts
 mobile_app/coverage/

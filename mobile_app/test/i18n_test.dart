@@ -174,5 +174,89 @@ void main() {
       expect(find.text('月の出'), findsOneWidget);
       expect(find.text('月の入り'), findsOneWidget);
     });
+
+    test('All AppLocalizations getters and methods return non-empty strings across all supported locales', () async {
+      void verifyAll(AppLocalizations l) {
+        expect(l.appTitle.isNotEmpty, isTrue);
+        expect(l.navArSky.isNotEmpty, isTrue);
+        expect(l.navEphemeris.isNotEmpty, isTrue);
+        expect(l.nav3dCompass.isNotEmpty, isTrue);
+        expect(l.navFieldKit.isNotEmpty, isTrue);
+        expect(l.filterBoth.isNotEmpty, isTrue);
+        expect(l.filterSun.isNotEmpty, isTrue);
+        expect(l.filterMoon.isNotEmpty, isTrue);
+        expect(l.filterMilkyWay.isNotEmpty, isTrue);
+        expect(l.filterStars(3).isNotEmpty, isTrue);
+        expect(l.filterMeteors.isNotEmpty, isTrue);
+        expect(l.filterComets.isNotEmpty, isTrue);
+        expect(l.filterChoose.isNotEmpty, isTrue);
+        expect(l.sunrise.isNotEmpty, isTrue);
+        expect(l.sunset.isNotEmpty, isTrue);
+        expect(l.solarNoon.isNotEmpty, isTrue);
+        expect(l.dayLength.isNotEmpty, isTrue);
+        expect(l.goldenHourMorning.isNotEmpty, isTrue);
+        expect(l.goldenHourEvening.isNotEmpty, isTrue);
+        expect(l.blueHourMorning.isNotEmpty, isTrue);
+        expect(l.blueHourEvening.isNotEmpty, isTrue);
+        expect(l.civilDawn.isNotEmpty, isTrue);
+        expect(l.civilDusk.isNotEmpty, isTrue);
+        expect(l.nauticalDawn.isNotEmpty, isTrue);
+        expect(l.nauticalDusk.isNotEmpty, isTrue);
+        expect(l.astronomicalDawn.isNotEmpty, isTrue);
+        expect(l.astronomicalDusk.isNotEmpty, isTrue);
+        expect(l.moonrise.isNotEmpty, isTrue);
+        expect(l.moonset.isNotEmpty, isTrue);
+        expect(l.moonTransit.isNotEmpty, isTrue);
+        expect(l.moonIllumination.isNotEmpty, isTrue);
+        expect(l.moonAge.isNotEmpty, isTrue);
+        expect(l.moonPhaseNewMoon.isNotEmpty, isTrue);
+        expect(l.moonPhaseWaxingCrescent.isNotEmpty, isTrue);
+        expect(l.moonPhaseFirstQuarter.isNotEmpty, isTrue);
+        expect(l.moonPhaseWaxingGibbous.isNotEmpty, isTrue);
+        expect(l.moonPhaseFullMoon.isNotEmpty, isTrue);
+        expect(l.moonPhaseWaningGibbous.isNotEmpty, isTrue);
+        expect(l.moonPhaseLastQuarter.isNotEmpty, isTrue);
+        expect(l.moonPhaseWaningCrescent.isNotEmpty, isTrue);
+        expect(l.photoTipGoldenHour.isNotEmpty, isTrue);
+        expect(l.photoTipBlueHour.isNotEmpty, isTrue);
+        expect(l.photoTipNightAstro.isNotEmpty, isTrue);
+        expect(l.photoTipDaylight.isNotEmpty, isTrue);
+        expect(l.daysUnit.isNotEmpty, isTrue);
+        expect(l.hoursUnit.isNotEmpty, isTrue);
+        expect(l.minutesUnit.isNotEmpty, isTrue);
+        expect(l.fieldKitTitle.isNotEmpty, isTrue);
+        expect(l.fovCalcTitle.isNotEmpty, isTrue);
+        expect(l.focusStackCalcTitle.isNotEmpty, isTrue);
+        expect(l.nightExposureCalcTitle.isNotEmpty, isTrue);
+        expect(l.ndFilterCalcTitle.isNotEmpty, isTrue);
+        expect(l.apparentSizeCalcTitle.isNotEmpty, isTrue);
+        expect(l.sunTerrainCalcTitle.isNotEmpty, isTrue);
+        expect(l.distanceBearingCalcTitle.isNotEmpty, isTrue);
+        expect(l.calculateBtn.isNotEmpty, isTrue);
+        expect(l.resultsTitle.isNotEmpty, isTrue);
+      }
+
+      final localesToTest = [
+        const Locale('en'),
+        const Locale('ja'),
+        const Locale('vi'),
+        const Locale('zh'),
+        const Locale('zh', 'CN'),
+        const Locale('zh', 'TW'),
+      ];
+
+      for (final loc in localesToTest) {
+        final l10n = await AppLocalizations.delegate.load(loc);
+        verifyAll(l10n);
+      }
+
+      // Delegate lifecycle tests
+      expect(AppLocalizations.delegate.isSupported(const Locale('en')), isTrue);
+      expect(AppLocalizations.delegate.isSupported(const Locale('fr')), isFalse);
+      expect(AppLocalizations.delegate.shouldReload(AppLocalizations.delegate), isFalse);
+
+      // Unsupported locale exception test
+      expect(() => lookupAppLocalizations(const Locale('de')), throwsFlutterError);
+    });
   });
 }

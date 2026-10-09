@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/engine/engine_ffi.dart';
 import 'package:mobile_app/models/constellations_catalog.dart';
+import 'package:mobile_app/models/ephemeris_models.dart';
 import 'package:mobile_app/views/constellation_picker_sheet.dart';
 
 void main() {
@@ -144,9 +145,30 @@ void main() {
       expect(callbackResult, isNotNull);
       expect(callbackResult!.contains('ursa_major'), isTrue);
 
-      // Clear search
-      await tester.enterText(find.byType(TextField), '');
+      // Test searching for something non-existent to trigger empty state
+      await tester.enterText(find.byType(TextField), 'UnknownConstellationXYZ');
       await tester.pumpAndSettle();
+      expect(find.textContaining('No constellations match'), findsOneWidget);
+
+      // Clear search using the clear icon button
+      final clearButtonFinder = find.byIcon(Icons.clear);
+      expect(clearButtonFinder, findsOneWidget);
+      await tester.tap(clearButtonFinder);
+      await tester.pumpAndSettle();
+
+      // Tap different category filter chips
+      final zodiacChip = find.widgetWithText(FilterChip, 'Zodiac');
+      if (zodiacChip.evaluate().isNotEmpty) {
+        await tester.tap(zodiacChip, warnIfMissed: false);
+        await tester.pumpAndSettle();
+      }
+
+      // Switch back to "All" chip
+      final allChip = find.widgetWithText(FilterChip, 'All');
+      if (allChip.evaluate().isNotEmpty) {
+        await tester.tap(allChip, warnIfMissed: false);
+        await tester.pumpAndSettle();
+      }
 
       // Tap "Clear" action
       await tester.ensureVisible(find.text('Clear'));
@@ -162,6 +184,78 @@ void main() {
 
       // Tap "Done" button to dismiss
       await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Choose Constellations'), findsNothing);
+    });
+
+    testWidgets('ConstellationPickerSheet with calculatedConstellations and close button', (tester) async {
+      Set<String> selected = {'orion'};
+      final dummyCalculated = [
+        const ConstellationData(
+          id: 'orion',
+          name: 'Orion',
+          englishName: 'Hunter',
+          category: 'Iconic',
+          description: 'Winter constellation',
+          stars: [],
+          lines: [],
+          centerAzimuth: 180,
+          centerAltitude: 45,
+          isAnyStarAboveHorizon: true,
+        ),
+        const ConstellationData(
+          id: 'crux',
+          name: 'Crux',
+          englishName: 'Southern Cross',
+          category: 'Navigation',
+          description: 'Southern constellation',
+          stars: [],
+          lines: [],
+          centerAzimuth: 180,
+          centerAltitude: -20,
+          isAnyStarAboveHorizon: false,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () {
+                  ConstellationPickerSheet.show(
+                    context: context,
+                    currentSelectedIds: selected,
+                    calculatedConstellations: dummyCalculated,
+                    onSelectionChanged: (updated) {
+                      selected = updated;
+                    },
+                  );
+                },
+                child: const Text('Open Sheet'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Sheet'));
+      await tester.pumpAndSettle();
+
+      // Verify "Visible Now" category filter works
+      await tester.tap(find.widgetWithText(FilterChip, 'Visible Now'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      // Orion is above horizon, Crux is below horizon
+      expect(find.text('Orion'), findsOneWidget);
+
+      // Switch back to "All"
+      await tester.tap(find.widgetWithText(FilterChip, 'All'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      // Tap close button (Icons.close)
+      await tester.tap(find.byIcon(Icons.close));
       await tester.pumpAndSettle();
 
       expect(find.text('Choose Constellations'), findsNothing);
