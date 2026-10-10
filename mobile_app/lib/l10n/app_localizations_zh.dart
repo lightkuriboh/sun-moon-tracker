@@ -10,7 +10,7 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
-  String get appTitle => 'LandscapeHelper';
+  String get appTitle => 'Stellar Vista';
 
   @override
   String get navArSky => 'AR 天空视图';
@@ -188,7 +188,7 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
   AppLocalizationsZhCn() : super('zh_CN');
 
   @override
-  String get appTitle => 'LandscapeHelper';
+  String get appTitle => 'Stellar Vista';
 
   @override
   String get navArSky => 'AR 天空视图';
@@ -366,7 +366,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   AppLocalizationsZhTw() : super('zh_TW');
 
   @override
-  String get appTitle => 'LandscapeHelper';
+  String get appTitle => 'Stellar Vista';
 
   @override
   String get navArSky => 'AR 天空視圖';

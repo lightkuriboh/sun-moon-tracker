@@ -4,7 +4,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=========================================================="
-echo "    LandscapeHelper - Multi-Module Coverage Suite         "
+echo "     Stellar Vista - Multi-Module Coverage Suite          "
 echo "               Target Coverage: 90%+                      "
 echo "=========================================================="
 

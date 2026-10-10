@@ -2,7 +2,7 @@
 set -e
 
 echo "=========================================================="
-echo "      LandscapeHelper - Comprehensive Test Suite          "
+echo "        Stellar Vista - Comprehensive Test Suite          "
 echo "=========================================================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,5 +53,5 @@ flutter test
 
 echo ""
 echo "=========================================================="
-echo "   🎉 ALL LANDSCAPEHELPER SUITES PASSED FLAWLESSLY!       "
+echo "   🎉 ALL STELLAR VISTA SUITES PASSED FLAWLESSLY!         "
 echo "=========================================================="

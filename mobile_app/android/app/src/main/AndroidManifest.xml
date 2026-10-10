@@ -8,7 +8,7 @@
     <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />
 
     <application
-        android:label="LandscapeHelper"
+        android:label="Stellar Vista"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

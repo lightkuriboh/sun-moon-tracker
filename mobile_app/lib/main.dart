@@ -33,7 +33,7 @@ class LandscapeHelperApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'LandscapeHelper',
+      title: 'Stellar Vista',
       debugShowCheckedModeBanner: false,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -354,7 +354,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(l10n?.appTitle ?? "LandscapeHelper", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                Text(l10n?.appTitle ?? "Stellar Vista", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 Text(
                   _location.name,
                   style: const TextStyle(fontSize: 11, color: Colors.white54),

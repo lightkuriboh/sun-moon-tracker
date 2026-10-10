@@ -13,7 +13,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Verify brand and essential widgets appear
-      expect(find.text('LandscapeHelper'), findsOneWidget);
+      expect(find.text('Stellar Vista'), findsOneWidget);
       expect(find.text('AR Sky View'), findsOneWidget);
       expect(find.text('Ephemeris'), findsOneWidget);
       expect(find.text('3D Compass'), findsOneWidget);

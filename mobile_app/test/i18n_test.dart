@@ -28,7 +28,7 @@ void main() {
 
     test('English (en) locale has valid translations', () async {
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      expect(l10n.appTitle, equals('LandscapeHelper'));
+      expect(l10n.appTitle, equals('Stellar Vista'));
       expect(l10n.navArSky, equals('AR Sky View'));
       expect(l10n.navEphemeris, equals('Ephemeris'));
       expect(l10n.nav3dCompass, equals('3D Compass'));

@@ -10,7 +10,7 @@ class AppLocalizationsVi extends AppLocalizations {
   AppLocalizationsVi([String locale = 'vi']) : super(locale);
 
   @override
-  String get appTitle => 'LandscapeHelper';
+  String get appTitle => 'Stellar Vista';
 
   @override
   String get navArSky => 'AR Bầu trời';

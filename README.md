@@ -1,6 +1,6 @@
-# LandscapeHelper — Sun & Moon AR Ephemeris Tracker
+# Stellar Vista — Sun & Moon AR Ephemeris Tracker
 
-A high-precision ephemeris and augmented reality (AR) camera application designed for landscape photographers and outdoor adventurers. Inspired by iOS photography companion apps like *LandscapeHelper*, *PhotoPills*, and *Sun Surveyor*, it enables you to track the exact rising, setting, and celestial paths of both the **Sun** and the **Moon** in real-time or at any scrubbed time of day.
+A high-precision ephemeris and augmented reality (AR) camera application designed for landscape photographers and outdoor adventurers. Inspired by iOS photography companion apps like *PhotoPills* and *Sun Surveyor*, it enables you to track the exact rising, setting, and celestial paths of both the **Sun** and the **Moon** in real-time or at any scrubbed time of day.
 
 ---
 

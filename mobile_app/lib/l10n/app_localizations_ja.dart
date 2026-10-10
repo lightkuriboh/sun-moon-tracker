@@ -10,7 +10,7 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
-  String get appTitle => 'LandscapeHelper';
+  String get appTitle => 'Stellar Vista';
 
   @override
   String get navArSky => 'AR スカイ';
