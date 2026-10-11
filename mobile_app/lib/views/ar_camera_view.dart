@@ -11,7 +11,17 @@ import '../services/sensor_service.dart';
 import '../services/sky_sphere_service.dart';
 import 'compass_3d_view.dart';
 
+class CameraOrientation {
+  final double heading;
+  final double pitch;
+  final double roll;
+  final Matrix3 viewMatrix;
+
+  const CameraOrientation(this.heading, this.pitch, this.roll, this.viewMatrix);
+}
+
 class ARCameraView extends StatefulWidget {
+  final bool isActive;
   final CelestialPosition sunPosition;
   final CelestialPosition moonPosition;
   final MoonPhaseData moonPhase;
@@ -43,6 +53,7 @@ class ARCameraView extends StatefulWidget {
 
   const ARCameraView({
     super.key,
+    this.isActive = true,
     required this.sunPosition,
     required this.moonPosition,
     required this.moonPhase,
@@ -90,11 +101,20 @@ class _ARCameraViewState extends State<ARCameraView> {
   bool get _show3DCompass => widget.show3DCompass;
   bool _expand3DCompass = false;
 
+  late final ValueNotifier<CameraOrientation> _poseNotifier;
   VoidCallback? _sensorListener;
 
   @override
   void initState() {
     super.initState();
+    _poseNotifier = ValueNotifier<CameraOrientation>(
+      CameraOrientation(
+        _heading,
+        _pitch,
+        _roll,
+        SensorService.computeViewMatrix(_heading, _pitch, _roll),
+      ),
+    );
     SkySphereService().updateTrajectories(
       widget.sunTrajectory,
       widget.moonTrajectory,
@@ -114,6 +134,30 @@ class _ARCameraViewState extends State<ARCameraView> {
         widget.moonTrajectory,
       );
     }
+    if (oldWidget.isActive != widget.isActive) {
+      if (!widget.isActive) {
+        _pauseSensorsAndCamera();
+      } else {
+        _resumeSensorsAndCamera();
+      }
+    }
+  }
+
+  void _pauseSensorsAndCamera() {
+    final sensorService = SensorService();
+    if (_sensorListener != null) {
+      sensorService.heading.removeListener(_sensorListener!);
+      sensorService.pitch.removeListener(_sensorListener!);
+      sensorService.roll.removeListener(_sensorListener!);
+      sensorService.stop();
+      _sensorListener = null;
+    }
+    _cameraController?.pausePreview();
+  }
+
+  void _resumeSensorsAndCamera() {
+    _initSensors();
+    _cameraController?.resumePreview();
   }
 
   Future<void> _loadMilkyWayImage() async {
@@ -161,6 +205,7 @@ class _ARCameraViewState extends State<ARCameraView> {
   }
 
   void _initSensors() {
+    if (!widget.isActive || _sensorListener != null) return;
     final sensorService = SensorService();
     sensorService.start();
 
@@ -172,11 +217,15 @@ class _ARCameraViewState extends State<ARCameraView> {
         final p = _stickyAngle(_pitch, sensorService.pitch.value, _poseDeadbandDeg);
         final r = _stickyAngle(_roll, sensorService.roll.value, _poseDeadbandDeg * 1.5);
         if (h != _heading || p != _pitch || r != _roll) {
-          setState(() {
-            _heading = h;
-            _pitch = p;
-            _roll = r;
-          });
+          _heading = h;
+          _pitch = p;
+          _roll = r;
+          _poseNotifier.value = CameraOrientation(
+            h,
+            p,
+            r,
+            SensorService.computeViewMatrix(h, p, r),
+          );
         }
       }
     };
@@ -201,13 +250,8 @@ class _ARCameraViewState extends State<ARCameraView> {
 
   @override
   void dispose() {
-    final sensorService = SensorService();
-    if (_sensorListener != null) {
-      sensorService.heading.removeListener(_sensorListener!);
-      sensorService.pitch.removeListener(_sensorListener!);
-      sensorService.roll.removeListener(_sensorListener!);
-      sensorService.stop();
-    }
+    _pauseSensorsAndCamera();
+    _poseNotifier.dispose();
     _cameraController?.dispose();
     super.dispose();
   }
@@ -217,10 +261,14 @@ class _ARCameraViewState extends State<ARCameraView> {
     return GestureDetector(
       onPanStart: (_) => _isDragging = true,
       onPanUpdate: (details) {
-        setState(() {
-          _heading = (_heading - details.delta.dx * 0.25 + 360) % 360;
-          _pitch = (_pitch + details.delta.dy * 0.25).clamp(-85.0, 85.0);
-        });
+        _heading = (_heading - details.delta.dx * 0.25 + 360) % 360;
+        _pitch = (_pitch + details.delta.dy * 0.25).clamp(-85.0, 85.0);
+        _poseNotifier.value = CameraOrientation(
+          _heading,
+          _pitch,
+          _roll,
+          SensorService.computeViewMatrix(_heading, _pitch, _roll),
+        );
       },
       onPanEnd: (_) => _isDragging = false,
       child: Stack(
@@ -235,109 +283,120 @@ class _ARCameraViewState extends State<ARCameraView> {
           // 2. AR Celestial CustomPainter
           RepaintBoundary(
             child: CustomPaint(
-            painter: AROverlayPainter(
-              heading: _heading,
-              pitch: _pitch,
-              roll: _roll,
-              viewMatrix: SensorService.computeViewMatrix(_heading, _pitch, _roll),
-              sunPosition: widget.sunPosition,
-              moonPosition: widget.moonPosition,
-              moonPhase: widget.moonPhase,
-              sunTrajectory: widget.sunTrajectory,
-              moonTrajectory: widget.moonTrajectory,
-              currentTimeStr: widget.currentTimeStr,
-              currentMinuteOfDay: widget.currentMinuteOfDay,
-              milkyWay: widget.milkyWay,
-              constellations: widget.constellations,
-              meteorShowers: widget.meteorShowers,
-              showSun: widget.showSun,
-              showMoon: widget.showMoon,
-              showMilkyWay: widget.showMilkyWay,
-              showConstellations: widget.showConstellations,
-              showMeteors: widget.showMeteors,
-              showGrid: widget.showGrid,
-              milkyWayImage: _milkyWayImage,
-              milkyWayMode: widget.milkyWayMode,
-              milkyWayOpacity: widget.milkyWayOpacity,
+              painter: AROverlayPainter(
+                poseNotifier: _poseNotifier,
+                heading: _heading,
+                pitch: _pitch,
+                roll: _roll,
+                viewMatrix: SensorService.computeViewMatrix(_heading, _pitch, _roll),
+                sunPosition: widget.sunPosition,
+                moonPosition: widget.moonPosition,
+                moonPhase: widget.moonPhase,
+                sunTrajectory: widget.sunTrajectory,
+                moonTrajectory: widget.moonTrajectory,
+                currentTimeStr: widget.currentTimeStr,
+                currentMinuteOfDay: widget.currentMinuteOfDay,
+                milkyWay: widget.milkyWay,
+                constellations: widget.constellations,
+                meteorShowers: widget.meteorShowers,
+                showSun: widget.showSun,
+                showMoon: widget.showMoon,
+                showMilkyWay: widget.showMilkyWay,
+                showConstellations: widget.showConstellations,
+                showMeteors: widget.showMeteors,
+                showGrid: widget.showGrid,
+                milkyWayImage: _milkyWayImage,
+                milkyWayMode: widget.milkyWayMode,
+                milkyWayOpacity: widget.milkyWayOpacity,
+              ),
             ),
           ),
-          ),
-
-
 
           // 4. Floating 3D Spherical Compass in AR mode
           if (_show3DCompass)
             Positioned(
               bottom: 24,
               left: 16,
-              child: GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _expand3DCompass = !_expand3DCompass;
-                  });
-                },
-                child: Container(
-                  width: _expand3DCompass ? 200 : 100,
-                  height: _expand3DCompass ? 200 : 100,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A).withValues(alpha: 0.88),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: const Color(0xFF38BDF8).withValues(alpha: 0.5),
-                      width: 1.5,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.5),
-                        blurRadius: 10,
-                        spreadRadius: 2,
+              child: RepaintBoundary(
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _expand3DCompass = !_expand3DCompass;
+                    });
+                  },
+                  child: Container(
+                    width: _expand3DCompass ? 200 : 100,
+                    height: _expand3DCompass ? 200 : 100,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.88),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF38BDF8).withValues(alpha: 0.5),
+                        width: 1.5,
                       ),
-                    ],
-                  ),
-                  child: ClipOval(
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Compass3DSphere(
-                            sunPosition: widget.sunPosition,
-                            moonPosition: widget.moonPosition,
-                            sunTrajectory: widget.sunTrajectory,
-                            moonTrajectory: widget.moonTrajectory,
-                            milkyWay: widget.milkyWay,
-                            constellations: widget.constellations,
-                            showSun: widget.showSun,
-                            showMoon: widget.showMoon,
-                            showMilkyWay: widget.showMilkyWay,
-                            showConstellations: widget.showConstellations,
-                            heading: _heading,
-                            pitch: (_pitch + 90.0).clamp(0.0, 90.0),
-                            roll: _roll,
-                            isMini: !_expand3DCompass,
-                          ),
-                        ),
-                        Positioned(
-                          bottom: 4,
-                          left: 0,
-                          right: 0,
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.black54,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                "${_heading.toStringAsFixed(0)}°",
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.5),
+                          blurRadius: 10,
+                          spreadRadius: 2,
                         ),
                       ],
+                    ),
+                    child: ClipOval(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: ValueListenableBuilder<CameraOrientation>(
+                              valueListenable: _poseNotifier,
+                              builder: (context, pose, _) {
+                                return Compass3DSphere(
+                                  sunPosition: widget.sunPosition,
+                                  moonPosition: widget.moonPosition,
+                                  sunTrajectory: widget.sunTrajectory,
+                                  moonTrajectory: widget.moonTrajectory,
+                                  milkyWay: widget.milkyWay,
+                                  constellations: widget.constellations,
+                                  showSun: widget.showSun,
+                                  showMoon: widget.showMoon,
+                                  showMilkyWay: widget.showMilkyWay,
+                                  showConstellations: widget.showConstellations,
+                                  heading: pose.heading,
+                                  pitch: (pose.pitch + 90.0).clamp(0.0, 90.0),
+                                  roll: pose.roll,
+                                  isMini: !_expand3DCompass,
+                                );
+                              },
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 4,
+                            left: 0,
+                            right: 0,
+                            child: ValueListenableBuilder<CameraOrientation>(
+                              valueListenable: _poseNotifier,
+                              builder: (context, pose, _) {
+                                return Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black54,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      "${pose.heading.toStringAsFixed(0)}°",
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -369,6 +428,7 @@ class _ARCameraViewState extends State<ARCameraView> {
 }
 
 class AROverlayPainter extends CustomPainter {
+  final ValueNotifier<CameraOrientation>? poseNotifier;
   final double heading;
   final double pitch;
   final double roll;
@@ -396,11 +456,16 @@ class AROverlayPainter extends CustomPainter {
   static const double fovH = 65.0; // Horizontal field of view in degrees
 
   // Precomputed camera basis vectors in ENU (East-North-Up) world frame
-  late final double _fx, _fy, _fz; // Forward optical axis
-  late final double _rx, _ry, _rz; // Camera Right vector
-  late final double _ux, _uy, _uz; // Camera Up vector
+  double _fx = 0, _fy = 1, _fz = 0; // Forward optical axis
+  double _rx = 1, _ry = 0, _rz = 0; // Camera Right vector
+  double _ux = 0, _uy = 0, _uz = 1; // Camera Up vector
+
+  double get currentHeading => poseNotifier?.value.heading ?? heading;
+  double get currentPitch => poseNotifier?.value.pitch ?? pitch;
+  double get currentRoll => poseNotifier?.value.roll ?? roll;
 
   AROverlayPainter({
+    this.poseNotifier,
     required this.heading,
     required this.pitch,
     required this.roll,
@@ -424,11 +489,20 @@ class AROverlayPainter extends CustomPainter {
     this.milkyWayImage,
     this.milkyWayMode = MilkyWayDisplayMode.virtual,
     this.milkyWayOpacity = 0.65,
-  }) {
-    if (viewMatrix != null) {
-      final r0 = viewMatrix!.getRow(0);
-      final r1 = viewMatrix!.getRow(1);
-      final r2 = viewMatrix!.getRow(2);
+  }) : super(repaint: poseNotifier) {
+    _updateCameraFrame();
+  }
+
+  void _updateCameraFrame() {
+    final curHeading = currentHeading;
+    final curPitch = currentPitch;
+    final curRoll = currentRoll;
+    final vm = poseNotifier?.value.viewMatrix ?? viewMatrix;
+
+    if (vm != null) {
+      final r0 = vm.getRow(0);
+      final r1 = vm.getRow(1);
+      final r2 = vm.getRow(2);
       _rx = r0.x;
       _ry = r0.y;
       _rz = r0.z;
@@ -439,9 +513,9 @@ class AROverlayPainter extends CustomPainter {
       _fy = r2.y;
       _fz = r2.z;
     } else {
-      final hR = heading * math.pi / 180.0;
-      final pR = pitch * math.pi / 180.0;
-      final rR = roll * math.pi / 180.0;
+      final hR = curHeading * math.pi / 180.0;
+      final pR = curPitch * math.pi / 180.0;
+      final rR = curRoll * math.pi / 180.0;
 
       // Optical forward axis in ENU
       _fx = math.cos(pR) * math.sin(hR);
@@ -549,6 +623,7 @@ class AROverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    _updateCameraFrame();
     final skySphere = SkySphereService();
     if (skySphere.sunCurve.isEmpty && (sunTrajectory.isNotEmpty || moonTrajectory.isNotEmpty)) {
       skySphere.updateTrajectories(sunTrajectory, moonTrajectory);
@@ -928,7 +1003,7 @@ class AROverlayPainter extends CustomPainter {
     for (final ring in skySphere.altitudeRings) {
       _drawClippedPolyline(canvas, size, ring.points, parallelPaint);
       if (ring.altitude.abs() <= 45.0) {
-        final p = _project(heading, ring.altitude, size);
+        final p = _project(currentHeading, ring.altitude, size);
         if (p != null) {
           final tp = TextPainter(
             text: TextSpan(
@@ -946,7 +1021,7 @@ class AROverlayPainter extends CustomPainter {
       }
     }
 
-    final hCenter = _project(heading, 0.0, size);
+    final hCenter = _project(currentHeading, 0.0, size);
     if (hCenter != null) {
       final tp = TextPainter(
         text: const TextSpan(
@@ -1368,6 +1443,26 @@ class AROverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant AROverlayPainter oldDelegate) {
+    if (poseNotifier != null) {
+      return oldDelegate.showSun != showSun ||
+          oldDelegate.showMoon != showMoon ||
+          oldDelegate.showMilkyWay != showMilkyWay ||
+          oldDelegate.milkyWayMode != milkyWayMode ||
+          oldDelegate.milkyWayOpacity != milkyWayOpacity ||
+          oldDelegate.milkyWayImage != milkyWayImage ||
+          oldDelegate.showConstellations != showConstellations ||
+          oldDelegate.showMeteors != showMeteors ||
+          oldDelegate.showGrid != showGrid ||
+          oldDelegate.milkyWay != milkyWay ||
+          oldDelegate.constellations != constellations ||
+          oldDelegate.meteorShowers != meteorShowers ||
+          oldDelegate.currentMinuteOfDay != currentMinuteOfDay ||
+          oldDelegate.currentTimeStr != currentTimeStr ||
+          oldDelegate.sunPosition.azimuth != sunPosition.azimuth ||
+          oldDelegate.sunPosition.altitude != sunPosition.altitude ||
+          oldDelegate.moonPosition.azimuth != moonPosition.azimuth ||
+          oldDelegate.moonPosition.altitude != moonPosition.altitude;
+    }
     return oldDelegate.heading != heading ||
         oldDelegate.pitch != pitch ||
         oldDelegate.roll != roll ||

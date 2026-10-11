@@ -362,13 +362,15 @@ class SensorService {
   SensorService.forTesting({
     Stream<CompassEvent>? compassStream,
     Stream<AccelerometerEvent>? accelStream,
+    this.samplingPeriod = SensorInterval.gameInterval,
   })  : _customCompassStream = compassStream,
         _customAccelStream = accelStream {
     _initDefaults();
   }
 
-  SensorService._internal()
-      : _customCompassStream = null,
+  SensorService._internal({
+    this.samplingPeriod = SensorInterval.gameInterval,
+  })  : _customCompassStream = null,
         _customAccelStream = null {
     _initDefaults();
   }
@@ -379,6 +381,7 @@ class SensorService {
 
   final Stream<CompassEvent>? _customCompassStream;
   final Stream<AccelerometerEvent>? _customAccelStream;
+  final Duration samplingPeriod;
 
   late SensorSmoother _smoother;
 
@@ -522,7 +525,8 @@ class SensorService {
       );
     }
 
-    final accelEvents = _customAccelStream ?? accelerometerEventStream();
+    final accelEvents = _customAccelStream ??
+        accelerometerEventStream(samplingPeriod: samplingPeriod);
     _accelSub = accelEvents.listen((AccelerometerEvent event) {
       final mag = math.sqrt(
         event.x * event.x + event.y * event.y + event.z * event.z,

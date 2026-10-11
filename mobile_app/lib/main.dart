@@ -115,8 +115,8 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   void initState() {
     super.initState();
     _recalculateEphemeris();
-    // Celestial positions barely move; refresh the static snapshot every 5 min.
-    _snapshotTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+    // Celestial positions move ~0.25°/min; refresh live position markers every 30s
+    _snapshotTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!mounted || !_isLiveTime) return;
       setState(() {
         final now = DateTime.now();
@@ -655,6 +655,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
               index: _currentTabIndex,
               children: [
                 ARCameraView(
+                  isActive: _currentTabIndex == 0,
                   sunPosition: _currentSunPos,
                   moonPosition: _currentMoonPos,
                   moonPhase: _moonPhase,
