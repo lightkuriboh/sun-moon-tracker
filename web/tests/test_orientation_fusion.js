@@ -18,9 +18,9 @@ console.log("  ✓ Manual Desktop Drag Mode PASSED!");
 // TEST 2: Android Absolute Orientation Mode
 console.log("[TEST 2] Android Absolute Orientation Mode...");
 const fusionAndroid = new OrientationFusion();
-// Upright device facing East (Azimuth 90° -> Alpha = 270° in W3C CCW convention, Beta = 90°, Gamma = 0°)
+// Upright device facing East (Clockwise compass heading Alpha = 90°, Beta = 90°, Gamma = 0°)
 fusionAndroid.handleDeviceOrientation({
-    alpha: 270,
+    alpha: 90,
     beta: 90,
     gamma: 0,
     absolute: true,
@@ -120,7 +120,7 @@ console.log("[TEST 5] Android Stream Immunity (Ignore relative events when absol
 const fusionInterleave = new OrientationFusion();
 // 1. Android absolute event arrives (Heading 120°)
 fusionInterleave.handleDeviceOrientationAbsolute({
-    alpha: 240, // 360 - 240 = 120° in W3C
+    alpha: 120, // Clockwise compass heading 120°
     beta: 90,
     gamma: 0
 });
@@ -146,7 +146,7 @@ console.log("[TEST 6] iOS Pitch Sweep Stability (Freeze yaw when pitching into s
 const fusionPitch = new OrientationFusion();
 // Snap initial level orientation (Heading 90° East)
 fusionPitch.handleDeviceOrientation({
-    alpha: 270,
+    alpha: 0,
     beta: 90,
     gamma: 0,
     webkitCompassHeading: 90,
@@ -158,7 +158,7 @@ const initialYawOff = fusionPitch.getDiagnostics().yawOffset;
 // User points camera high up into sky (Beta = 145°, Pitch ~ +55° > 35° gate threshold)
 // Even if magnetometer is noisy or reports distorted heading 130° at high pitch:
 fusionPitch.handleDeviceOrientation({
-    alpha: 270,
+    alpha: 0,
     beta: 145,
     gamma: 5, // with roll
     webkitCompassHeading: 130, // distorted magnetic reading at high elevation
@@ -175,7 +175,7 @@ console.log("[TEST 7] Magnetic Declination True North Alignment...");
 const fusionDecl = new OrientationFusion();
 fusionDecl.setDeclination(15.0); // +15° East declination (e.g. Seattle)
 fusionDecl.handleDeviceOrientationAbsolute({
-    alpha: 270, // Magnetic 90° East
+    alpha: 90, // Magnetic 90° East
     beta: 90,
     gamma: 0
 });
@@ -187,9 +187,9 @@ console.log("  ✓ Magnetic Declination PASSED!");
 // TEST 8: Phone Flat on Surface (3D Compass Face-Up Parity)
 console.log("[TEST 8] Phone Flat on Surface (Compass Disc Face-Up Parity)...");
 const fusionFlat = new OrientationFusion();
-// Placed flat face up on table pointing East (Beta = 0, Gamma = 0, Alpha = 270)
+// Placed flat face up on table pointing East (Beta = 0, Gamma = 0, Alpha = 90)
 fusionFlat.handleDeviceOrientationAbsolute({
-    alpha: 270,
+    alpha: 90,
     beta: 0,
     gamma: 0
 });
@@ -207,7 +207,7 @@ console.log("  ✓ Phone Flat on Surface PASSED!");
 console.log("[TEST 9] Manual Drag and Nudge Yaw Trim...");
 const fusionTrim = new OrientationFusion();
 fusionTrim.handleDeviceOrientationAbsolute({
-    alpha: 270,
+    alpha: 90,
     beta: 90,
     gamma: 0
 });
