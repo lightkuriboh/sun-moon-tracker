@@ -573,51 +573,105 @@ class AROverlayPainter extends CustomPainter {
     return Offset(px, py);
   }
 
-  /// Draw a 3D line strip in ENU world coordinates clipped against the camera near plane.
-  void _drawClippedPolyline(
-    Canvas canvas,
-    Size size,
+  /// Construct a connected 2D Path from 3D ENU points, analytically clipped against the camera near plane.
+  /// Eliminates per-segment Vector3 allocations and batches segments into a single Path.
+  Path? buildClippedPolylinePath(
     List<Vector3> pointsENU,
-    Paint paint, {
-    double nearZ = 0.05,
+    Size size, {
+    double nearZ = 0.1,
   }) {
-    if (pointsENU.length < 2) return;
+    if (pointsENU.length < 2) return null;
 
     final fovHRad = fovH * math.pi / 180.0;
     final f = (size.width / 2.0) / math.tan(fovHRad / 2.0);
     final cx = size.width / 2.0;
     final cy = size.height / 2.0;
 
+    final path = Path();
+    bool hasSegments = false;
+    bool inPath = false;
+
     for (int i = 0; i < pointsENU.length - 1; ++i) {
       final v1 = pointsENU[i];
       final v2 = pointsENU[i + 1];
 
-      final p1 = Vector3(
-        v1.x * _rx + v1.y * _ry + v1.z * _rz,
-        v1.x * _ux + v1.y * _uy + v1.z * _uz,
-        v1.x * _fx + v1.y * _fy + v1.z * _fz,
-      );
-      final p2 = Vector3(
-        v2.x * _rx + v2.y * _ry + v2.z * _rz,
-        v2.x * _ux + v2.y * _uy + v2.z * _uz,
-        v2.x * _fx + v2.y * _fy + v2.z * _fz,
-      );
+      final x1 = v1.x * _rx + v1.y * _ry + v1.z * _rz;
+      final y1 = v1.x * _ux + v1.y * _uy + v1.z * _uz;
+      final z1 = v1.x * _fx + v1.y * _fy + v1.z * _fz;
 
-      final clipped = FrustumClipper3D.clipLineSegment(p1, p2, nearZ: nearZ);
-      if (clipped == null) continue;
+      final x2 = v2.x * _rx + v2.y * _ry + v2.z * _rz;
+      final y2 = v2.x * _ux + v2.y * _uy + v2.z * _uz;
+      final z2 = v2.x * _fx + v2.y * _fy + v2.z * _fz;
 
-      final c1 = clipped.p1;
-      final c2 = clipped.p2;
-
-      final x1 = cx + (c1.x / c1.z) * f;
-      final y1 = cy - (c1.y / c1.z) * f;
-      final x2 = cx + (c2.x / c2.z) * f;
-      final y2 = cy - (c2.y / c2.z) * f;
-
-      if ((x1 >= -size.width && x1 <= size.width * 2 && y1 >= -size.height && y1 <= size.height * 2) ||
-          (x2 >= -size.width && x2 <= size.width * 2 && y2 >= -size.height && y2 <= size.height * 2)) {
-        canvas.drawLine(Offset(x1, y1), Offset(x2, y2), paint);
+      if (z1 < nearZ && z2 < nearZ) {
+        // Both behind near plane
+        inPath = false;
+        continue;
       }
+
+      if (z1 >= nearZ && z2 >= nearZ) {
+        // Both in front of near plane
+        final sx2 = cx + (x2 / z2) * f;
+        final sy2 = cy - (y2 / z2) * f;
+        if (inPath) {
+          path.lineTo(sx2, sy2);
+        } else {
+          final sx1 = cx + (x1 / z1) * f;
+          final sy1 = cy - (y1 / z1) * f;
+          path.moveTo(sx1, sy1);
+          path.lineTo(sx2, sy2);
+          inPath = true;
+        }
+        hasSegments = true;
+      } else if (z1 < nearZ && z2 >= nearZ) {
+        // Entering visible half-space
+        final t = (nearZ - z1) / (z2 - z1);
+        final clipX = x1 + t * (x2 - x1);
+        final clipY = y1 + t * (y2 - y1);
+        final scx = cx + (clipX / nearZ) * f;
+        final scy = cy - (clipY / nearZ) * f;
+        final sx2 = cx + (x2 / z2) * f;
+        final sy2 = cy - (y2 / z2) * f;
+
+        path.moveTo(scx, scy);
+        path.lineTo(sx2, sy2);
+        inPath = true;
+        hasSegments = true;
+      } else {
+        // Exiting visible half-space (z1 >= nearZ && z2 < nearZ)
+        final t = (nearZ - z1) / (z2 - z1);
+        final clipX = x1 + t * (x2 - x1);
+        final clipY = y1 + t * (y2 - y1);
+        final scx = cx + (clipX / nearZ) * f;
+        final scy = cy - (clipY / nearZ) * f;
+
+        if (inPath) {
+          path.lineTo(scx, scy);
+        } else {
+          final sx1 = cx + (x1 / z1) * f;
+          final sy1 = cy - (y1 / z1) * f;
+          path.moveTo(sx1, sy1);
+          path.lineTo(scx, scy);
+        }
+        inPath = false;
+        hasSegments = true;
+      }
+    }
+
+    return hasSegments ? path : null;
+  }
+
+  /// Draw a 3D line strip in ENU world coordinates clipped against the camera near plane.
+  void _drawClippedPolyline(
+    Canvas canvas,
+    Size size,
+    List<Vector3> pointsENU,
+    Paint paint, {
+    double nearZ = 0.1,
+  }) {
+    final path = buildClippedPolylinePath(pointsENU, size, nearZ: nearZ);
+    if (path != null) {
+      canvas.drawPath(path, paint);
     }
   }
 
@@ -691,10 +745,9 @@ class AROverlayPainter extends CustomPainter {
       ..style = PaintingStyle.stroke;
 
     final lineGlowPaint = Paint()
-      ..color = const Color(0x4438BDF8)
-      ..strokeWidth = 4.0
-      ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+      ..color = const Color(0x3338BDF8)
+      ..strokeWidth = 3.5
+      ..style = PaintingStyle.stroke;
 
     final starPaint = Paint()
       ..color = Colors.white
@@ -900,46 +953,42 @@ class AROverlayPainter extends CustomPainter {
 
     // 1. Wide diffuse nebulous band (width ~25° of sky)
     final wideBandPaint = Paint()
-      ..color = const Color(0xFF7C3AED).withValues(alpha: 0.18)
+      ..color = const Color(0xFF7C3AED).withValues(alpha: 0.12)
       ..strokeWidth = 48.0
       ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20);
+      ..strokeCap = StrokeCap.round;
 
     // 2. Mid purple glowing ribbon
     final glowPaint = Paint()
-      ..color = const Color(0xFFA855F7).withValues(alpha: 0.35)
+      ..color = const Color(0xFFA855F7).withValues(alpha: 0.25)
       ..strokeWidth = 18.0
       ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+      ..strokeCap = StrokeCap.round;
 
     // 3. Crisp central galactic spine
     final spinePaint = Paint()
       ..color = const Color(0xFFE9D5FF).withValues(alpha: 0.75)
       ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke;
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
 
     final starPaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.85)
       ..style = PaintingStyle.fill;
 
-    Offset? prev;
-    int idx = 0;
-    for (final pt in points) {
-      final p = _project(pt.azimuth, pt.altitude, size);
+    final enuPoints = points.map((pt) => SkySphereService.sphericalToENU(pt.azimuth, pt.altitude)).toList();
+    final path = buildClippedPolylinePath(enuPoints, size, nearZ: 0.1);
+    if (path != null) {
+      canvas.drawPath(path, wideBandPaint);
+      canvas.drawPath(path, glowPaint);
+      canvas.drawPath(path, spinePaint);
+    }
+
+    for (int idx = 0; idx < points.length; idx += 3) {
+      final p = _project(points[idx].azimuth, points[idx].altitude, size);
       if (p != null) {
-        if (prev != null && (p - prev).distance < size.width * 0.5) {
-          canvas.drawLine(prev, p, wideBandPaint);
-          canvas.drawLine(prev, p, glowPaint);
-          canvas.drawLine(prev, p, spinePaint);
-          if (idx % 3 == 0) {
-            canvas.drawCircle(p, 1.5, starPaint);
-          }
-        }
-        prev = p;
-      } else {
-        prev = null;
+        canvas.drawCircle(p, 1.5, starPaint);
       }
-      idx++;
     }
   }
 
@@ -947,10 +996,10 @@ class AROverlayPainter extends CustomPainter {
     final p = _project(core.azimuth, core.altitude, size);
     if (p == null) return;
 
-    // Glowing core nebula
+    // Glowing core nebula without GPU MaskFilter blur
     final coreAura = Paint()
-      ..color = const Color(0xFFA855F7).withValues(alpha: 0.4)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
+      ..color = const Color(0xFFA855F7).withValues(alpha: 0.25)
+      ..style = PaintingStyle.fill;
     canvas.drawCircle(p, 24, coreAura);
 
     // Inner bright galactic center
@@ -1116,15 +1165,17 @@ class AROverlayPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
 
     final glowPaint = Paint()
-      ..color = color.withValues(alpha: 0.3)
+      ..color = color.withValues(alpha: 0.18)
       ..strokeWidth = isSun ? 8.0 : 6.0
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
+      ..strokeCap = StrokeCap.round;
 
-    // Draw clipped glow and main stroke
-    _drawClippedPolyline(canvas, size, curve, glowPaint);
-    _drawClippedPolyline(canvas, size, curve, abovePaint);
+    // Draw batched clipped glow and main stroke using single Path
+    final path = buildClippedPolylinePath(curve, size, nearZ: 0.1);
+    if (path != null) {
+      canvas.drawPath(path, glowPaint);
+      canvas.drawPath(path, abovePaint);
+    }
 
     // Hourly labels and dots on visible arc
     for (final marker in markers) {
@@ -1373,10 +1424,10 @@ class AROverlayPainter extends CustomPainter {
       final p = _project(shower.radiantAzimuth, shower.radiantAltitude, size);
       if (p == null) continue;
 
-      // Glow halo
+      // Glow halo without GPU MaskFilter blur
       final glowPaint = Paint()
-        ..color = const Color(0xFFF59E0B).withValues(alpha: shower.isPeakToday ? 0.45 : 0.25)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
+        ..color = const Color(0xFFF59E0B).withValues(alpha: shower.isPeakToday ? 0.35 : 0.18)
+        ..style = PaintingStyle.fill;
       canvas.drawCircle(p, 16, glowPaint);
 
       // Starburst radiant icon (8-pointed star)

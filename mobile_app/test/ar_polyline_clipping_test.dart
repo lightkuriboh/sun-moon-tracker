@@ -86,15 +86,15 @@ void main() {
 
     test('analytically clips segment exiting visible half-space', () {
       final painter = createPainter(heading: 0, pitch: 0, roll: 0);
-      // Starts in front (Y = 1.0, X = 0.1) and exits to behind (Y = -1.0, X = -0.1)
+      // Starts in front (Y = 1.0, X = 0.2) and exits to behind (Y = -1.0, X = 0.1)
       final points = [
-        Vector3(0.1, 1.0, 0),
-        Vector3(-0.1, -1.0, 0),
+        Vector3(0.2, 1.0, 0),
+        Vector3(0.1, -1.0, 0),
       ];
       final path = painter.buildClippedPolylinePath(points, size, nearZ: 0.1);
       expect(path, isNotNull);
       final bounds = path!.getBounds();
-      expect(bounds.isEmpty, isFalse);
+      expect(bounds.width, greaterThan(0));
     });
 
     test('handles multi-segment loop entering and exiting near plane', () {

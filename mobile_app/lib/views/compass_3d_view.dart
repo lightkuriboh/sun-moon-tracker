@@ -795,10 +795,9 @@ class Compass3DPainter extends CustomPainter {
       canvas.drawPath(
         abovePath,
         Paint()
-          ..color = const Color(0xFFA855F7).withValues(alpha: isMini ? 0.3 : 0.45)
+          ..color = const Color(0xFFA855F7).withValues(alpha: isMini ? 0.25 : 0.4)
           ..strokeWidth = isMini ? 3.0 : 5.0
-          ..style = PaintingStyle.stroke
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+          ..style = PaintingStyle.stroke,
       );
 
       // Core nebula spine
@@ -854,14 +853,14 @@ class Compass3DPainter extends CustomPainter {
       );
     }
 
-    // Radiant core aura & star cluster nucleus
+    // Radiant core aura & star cluster nucleus without GPU blur
     final coreRadius = isMini ? 3.5 : 6.0;
     canvas.drawCircle(
       Offset(corePt.x, corePt.y),
       coreRadius * 2.2,
       Paint()
-        ..color = const Color(0xFFA855F7).withValues(alpha: core.isAboveHorizon ? 0.4 : 0.15)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+        ..color = const Color(0xFFA855F7).withValues(alpha: core.isAboveHorizon ? 0.35 : 0.12)
+        ..style = PaintingStyle.fill,
     );
 
     canvas.drawCircle(
@@ -1135,13 +1134,13 @@ class Compass3DPainter extends CustomPainter {
     // 3. Radiant Glow & Celestial Body Sphere
     final bodyRadius = isMini ? (isSun ? 4.5 : 3.5) : (isSun ? 8.0 : 6.5);
 
-    // Outer aura
+    // Outer aura without GPU blur
     canvas.drawCircle(
       Offset(bodyPt.x, bodyPt.y),
       bodyRadius * 1.8,
       Paint()
-        ..color = color.withValues(alpha: pos.isAboveHorizon ? 0.3 : 0.1)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+        ..color = color.withValues(alpha: pos.isAboveHorizon ? 0.25 : 0.08)
+        ..style = PaintingStyle.fill,
     );
 
     // Core body
