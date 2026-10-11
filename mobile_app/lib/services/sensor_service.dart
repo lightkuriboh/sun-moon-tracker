@@ -368,9 +368,9 @@ class SensorService {
     _initDefaults();
   }
 
-  SensorService._internal({
-    this.samplingPeriod = SensorInterval.gameInterval,
-  })  : _customCompassStream = null,
+  SensorService._internal()
+      : samplingPeriod = SensorInterval.gameInterval,
+        _customCompassStream = null,
         _customAccelStream = null {
     _initDefaults();
   }
