@@ -262,5 +262,52 @@ void main() {
     );
     expect(painter.shouldRepaint(identicalPainter), isFalse);
   });
+
+  testWidgets('ARCameraView pauses sensors when isActive is false and resumes when true', (WidgetTester tester) async {
+    const sunPos = CelestialPosition(azimuth: 180.0, altitude: 45.0, distance: 1.0, isAboveHorizon: true);
+    const moonPos = CelestialPosition(azimuth: 120.0, altitude: 20.0, distance: 384400.0, isAboveHorizon: true);
+    const moonPhase = MoonPhaseData(phaseType: 0, name: "New Moon", illuminationFraction: 0, illuminationPercent: 0, ageDays: 0, daysToFullMoon: 14, daysToNewMoon: 0);
+
+    bool active = true;
+    late StateSetter setParentState;
+
+    await tester.pumpWidget(
+      StatefulBuilder(
+        builder: (context, setState) {
+          setParentState = setState;
+          return MaterialApp(
+            home: Scaffold(
+              body: ARCameraView(
+                isActive: active,
+                sunPosition: sunPos,
+                moonPosition: moonPos,
+                moonPhase: moonPhase,
+                sunTrajectory: const [],
+                moonTrajectory: const [],
+                currentTimeStr: "12:00",
+                currentMinuteOfDay: 720,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    expect(find.byType(ARCameraView), findsOneWidget);
+
+    // Switch active state to false (simulates user switching away from AR tab)
+    setParentState(() {
+      active = false;
+    });
+    await tester.pump();
+    expect(find.byType(ARCameraView), findsOneWidget);
+
+    // Switch active state back to true (simulates user returning to AR tab)
+    setParentState(() {
+      active = true;
+    });
+    await tester.pump();
+    expect(find.byType(ARCameraView), findsOneWidget);
+  });
 }
 

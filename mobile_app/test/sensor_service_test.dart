@@ -339,5 +339,11 @@ void main() {
       final s2 = SensorService();
       expect(identical(s1, s2), isTrue);
     });
+
+    test('SensorService configures uiInterval sampling rate (<= 40ms)', () {
+      final service = SensorService();
+      expect(service.samplingPeriod, SensorInterval.uiInterval);
+      expect(service.samplingPeriod.inMilliseconds, lessThanOrEqualTo(40));
+    });
   });
 }
