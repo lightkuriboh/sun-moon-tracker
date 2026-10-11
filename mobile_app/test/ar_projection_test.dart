@@ -146,6 +146,10 @@ void main() {
     await tester.tap(find.text('🧭 3D Compass'));
     await tester.pumpAndSettle();
     expect(find.byType(Compass3DSphere), findsOneWidget);
+
+    final sphere = tester.widget<Compass3DSphere>(find.byType(Compass3DSphere));
+    expect(sphere.pitch, equals(25.0));
+    expect(sphere.roll, equals(0.0));
   });
 
   testWidgets('Unified Filter Bar supports Milky Way mode switching and opacity adjustment', (WidgetTester tester) async {

@@ -361,8 +361,12 @@ class _ARCameraViewState extends State<ARCameraView> {
                                   showMilkyWay: widget.showMilkyWay,
                                   showConstellations: widget.showConstellations,
                                   heading: pose.heading,
-                                  pitch: (pose.pitch + 90.0).clamp(0.0, 90.0),
-                                  roll: pose.roll,
+                                  pitch: _expand3DCompass
+                                      ? SensorService().compass3dPitch.value.clamp(15.0, 50.0)
+                                      : 25.0,
+                                  roll: _expand3DCompass
+                                      ? SensorService().compass3dRoll.value * 0.25
+                                      : 0.0,
                                   isMini: !_expand3DCompass,
                                 );
                               },

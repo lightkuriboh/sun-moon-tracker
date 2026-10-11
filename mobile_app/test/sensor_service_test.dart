@@ -388,6 +388,27 @@ void main() {
       // Tremor must be heavily damped (deviation < 0.10°)
       expect(maxDeviation, lessThan(0.12));
     });
+
+    test('AR camera roll deadbands lateral hand panning acceleration and tremor (< 6.0°)', () async {
+      service.start();
+
+      // Hand upright in portrait (y ≈ 9.81 m/s², z ≈ 0) with lateral panning acceleration (x ≈ 0.8 m/s² ~ 4.7°)
+      accelController.add(AccelerometerEvent(0.8, 9.81, 0.0, DateTime.now()));
+      compassController.add(CompassEvent.fromList([0.0, 0.0, 10.0]));
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      // Roll must be deadbanded to 0.0° so the AR celestial sphere remains completely level
+      expect(service.roll.value, closeTo(0.0, 0.1));
+
+      // However, deliberate sustained landscape tilt (x ≈ 6.5 m/s², y ≈ 7.35 m/s² > 41°) must be tracked
+      for (int i = 0; i < 15; i++) {
+        accelController.add(AccelerometerEvent(6.5, 7.35, 0.0, DateTime.now()));
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+
+      expect(service.roll.value, greaterThan(15.0));
+    });
   });
 }
 

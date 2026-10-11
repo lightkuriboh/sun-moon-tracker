@@ -570,9 +570,11 @@ class SensorService {
         _fltAccelZ = event.z;
         _hasAccelPrev = true;
       } else {
-        // Low-pass filter to attenuate 8-12 Hz hand tremors while preserving static orientation
-        const accelFilterWeight = 0.25;
-        _fltAccelX = _fltAccelX * (1.0 - accelFilterWeight) + event.x * accelFilterWeight;
+        // Low-pass filter to attenuate 8-12 Hz hand tremors while preserving static orientation.
+        // Apply stronger damping on lateral X-axis to reject arm pan acceleration during camera sweeps.
+        const accelFilterWeight = 0.20;
+        const accelFilterWeightX = 0.08;
+        _fltAccelX = _fltAccelX * (1.0 - accelFilterWeightX) + event.x * accelFilterWeightX;
         _fltAccelY = _fltAccelY * (1.0 - accelFilterWeight) + event.y * accelFilterWeight;
         _fltAccelZ = _fltAccelZ * (1.0 - accelFilterWeight) + event.z * accelFilterWeight;
       }
@@ -586,7 +588,18 @@ class SensorService {
       // Up to zenith (z ≈ -9.8, y ≈ 0): pitch = +90°
       // Down to nadir (z ≈ +9.8, y ≈ 0): pitch = -90°
       final arPitchDeg = math.atan2(-effZ, effY) * 180.0 / math.pi;
-      final arRollDeg = math.atan2(effX, effY) * 180.0 / math.pi;
+      final rawArRollDeg = math.atan2(effX, effY) * 180.0 / math.pi;
+
+      // Deadband small roll deviations (< 6.0°) caused by natural hand tremor,
+      // wrist biomechanics, and lateral arm panning acceleration.
+      // This keeps the AR celestial sphere locked level with the horizon,
+      // while smoothly preserving intentional landscape rotation (> 6.0°).
+      double arRollDeg = rawArRollDeg;
+      if (arRollDeg.abs() < 6.0) {
+        arRollDeg = 0.0;
+      } else {
+        arRollDeg = (arRollDeg - (arRollDeg > 0 ? 6.0 : -6.0)) * 0.85;
+      }
 
       _rawTargetPitch = arPitchDeg.clamp(-85.0, 85.0);
       _rawTargetRoll = arRollDeg.clamp(-90.0, 90.0);
