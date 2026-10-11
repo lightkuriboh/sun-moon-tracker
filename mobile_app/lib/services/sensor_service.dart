@@ -72,13 +72,13 @@ class SensorSmoother {
   bool _initialized = false;
 
   SensorSmoother({
-    this.deadbandMin = 0.08,
-    this.deadbandMax = 0.30,
+    this.deadbandMin = 0.12,
+    this.deadbandMax = 0.35,
     this.spikeRejectThreshold = 30.0,
-    this.alphaMin = 0.06,
+    this.alphaMin = 0.05,
     this.alphaMax = 0.25,
-    this.velocityLow = 2.0,
-    this.velocityHigh = 15.0,
+    this.velocityLow = 3.0,
+    this.velocityHigh = 20.0,
     this.overshootDamp = 0.5,
     this.spikeConfirmCount = 3,
   });
@@ -253,9 +253,9 @@ class SensorSmoother {
     }
 
     // Per-axis Adaptive Deadband
-    final speedNormH = (_recentSpeedH / 5.0).clamp(0.0, 1.0);
-    final speedNormP = (_recentSpeedP / 5.0).clamp(0.0, 1.0);
-    final speedNormR = (_recentSpeedR / 5.0).clamp(0.0, 1.0);
+    final speedNormH = (_recentSpeedH / 8.0).clamp(0.0, 1.0);
+    final speedNormP = (_recentSpeedP / 8.0).clamp(0.0, 1.0);
+    final speedNormR = (_recentSpeedR / 8.0).clamp(0.0, 1.0);
 
     final deadbandH = deadbandMax + (deadbandMin - deadbandMax) * speedNormH;
     final deadbandP = deadbandMax + (deadbandMin - deadbandMax) * speedNormP;
@@ -423,6 +423,11 @@ class SensorService {
   double _rawTargetC3dPitch = 0.0;
   double _rawTargetC3dRoll = 0.0;
 
+  double _fltAccelX = 0.0;
+  double _fltAccelY = 0.0;
+  double _fltAccelZ = 0.0;
+  bool _hasAccelPrev = false;
+
   bool _hasHeadingSample = false;
   bool _hasAccelSample = false;
 
@@ -432,7 +437,16 @@ class SensorService {
   /// Android's SensorManager azimuth is counter-clockwise (East = 270°, West = 90°),
   /// while iOS CoreLocation heading is clockwise (East = 90°, West = 270°).
   static double normalizeHeadingForPlatform(double rawHeading, {bool? isAndroid}) {
-    return (rawHeading + 360.0) % 360.0;
+    final android = isAndroid ?? (defaultTargetPlatform == TargetPlatform.android);
+    if (android) {
+      // Android SensorManager.getOrientation() azimuth is counter-clockwise (East = 270°, West = 90°).
+      // Standard clockwise compass heading (East = 90°, West = 270°):
+      final norm = (rawHeading % 360.0 + 360.0) % 360.0;
+      return (360.0 - norm) % 360.0;
+    } else {
+      // iOS CoreLocation trueHeading/magneticHeading is already clockwise:
+      return (rawHeading % 360.0 + 360.0) % 360.0;
+    }
   }
 
   /// Explicitly apply inversion state and reseed smoother.
@@ -517,7 +531,7 @@ class SensorService {
       _compassSub = compassEvents.listen(
         (CompassEvent event) {
           if (event.heading != null) {
-            double h = (event.heading! + 360.0) % 360.0;
+            double h = normalizeHeadingForPlatform(event.heading!);
             if (isUpsideDown.value) {
               h = (h + 180.0) % 360.0;
             }
@@ -550,9 +564,22 @@ class SensorService {
         }
       }
 
-      final effY = isUpsideDown.value ? -event.y : event.y;
-      final effX = isUpsideDown.value ? -event.x : event.x;
-      final effZ = event.z;
+      if (!_hasAccelPrev) {
+        _fltAccelX = event.x;
+        _fltAccelY = event.y;
+        _fltAccelZ = event.z;
+        _hasAccelPrev = true;
+      } else {
+        // Low-pass filter to attenuate 8-12 Hz hand tremors while preserving static orientation
+        const accelFilterWeight = 0.25;
+        _fltAccelX = _fltAccelX * (1.0 - accelFilterWeight) + event.x * accelFilterWeight;
+        _fltAccelY = _fltAccelY * (1.0 - accelFilterWeight) + event.y * accelFilterWeight;
+        _fltAccelZ = _fltAccelZ * (1.0 - accelFilterWeight) + event.z * accelFilterWeight;
+      }
+
+      final effY = isUpsideDown.value ? -_fltAccelY : _fltAccelY;
+      final effX = isUpsideDown.value ? -_fltAccelX : _fltAccelX;
+      final effZ = _fltAccelZ;
 
       // AR Camera elevation pitch & roll (portrait camera view)
       // At horizon upright (y ≈ 9.8, z ≈ 0): pitch = 0°
@@ -720,5 +747,6 @@ class SensorService {
     _smoothTimer = null;
     _hasHeadingSample = false;
     _hasAccelSample = false;
+    _hasAccelPrev = false;
   }
 }

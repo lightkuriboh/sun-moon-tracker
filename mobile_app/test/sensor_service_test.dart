@@ -250,7 +250,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
 
       expect(service.isAvailable.value, isTrue);
-      expect(service.heading.value, closeTo(185.0, 2.0));
+      // On Android (default test platform), counter-clockwise 185° maps to (360 - 185) = 175°
+      expect(service.heading.value, closeTo(175.0, 2.0));
       expect(service.pitch.value, closeTo(0.0, 5.0));
     });
 
@@ -267,8 +268,8 @@ void main() {
       expect(service.isUpsideDown.value, isTrue);
       // Pitch should remain near 0° (horizon) because effective Y is inverted (-(-9.8) = +9.8)
       expect(service.pitch.value, closeTo(0.0, 5.0));
-      // Heading in upside down should be inverted by +180°: (10 + 180 = 190)
-      expect(service.heading.value, closeTo(190.0, 5.0));
+      // On Android, raw 10° normalizes to 350°, and upside down adds +180°: (350 + 180) % 360 = 170°
+      expect(service.heading.value, closeTo(170.0, 5.0));
 
       // Hysteresis: tilt back upright (y > 3.5 m/s²)
       accelController.add(AccelerometerEvent(0.0, 9.81, 0.0, DateTime.now()));
