@@ -302,5 +302,45 @@ for (let step = 1; step <= 60; step++) {
 assert.ok(Math.abs(fusionPan.heading - 60.0) < 2.5, `Panning heading diverged! Expected ~60°, got ${fusionPan.heading}`);
 console.log("  ✓ iOS Gyro-Compass Continuous Pan Simulation PASSED!");
 
+// TEST 13: Android deviceorientationabsolute East-West Correct Orientation
+console.log("[TEST 13] Android deviceorientationabsolute East-West Orientation Test...");
+const fusionAndroidEast = new OrientationFusion();
+// When Android device points East, Chrome sends alpha = 90° (clockwise compass heading)
+fusionAndroidEast.handleDeviceOrientationAbsolute({
+    alpha: 90,
+    beta: 90,
+    gamma: 0
+});
+fusionAndroidEast.update(20000);
+assert.ok(Math.abs(fusionAndroidEast.heading - 90.0) < 0.5, `Facing East with alpha=90 should yield heading 90°, got ${fusionAndroidEast.heading}`);
+
+const fusionAndroidWest = new OrientationFusion();
+// When Android device points West, Chrome sends alpha = 270°
+fusionAndroidWest.handleDeviceOrientationAbsolute({
+    alpha: 270,
+    beta: 90,
+    gamma: 0
+});
+fusionAndroidWest.update(20000);
+assert.ok(Math.abs(fusionAndroidWest.heading - 270.0) < 0.5, `Facing West with alpha=270 should yield heading 270°, got ${fusionAndroidWest.heading}`);
+console.log("  ✓ Android deviceorientationabsolute East-West Orientation PASSED!");
+
+// TEST 14: iOS webkitCompassHeading does not double-add declination after GPS
+console.log("[TEST 14] iOS webkitCompassHeading Declination Isolation Test...");
+const fusionIOSDecl = new OrientationFusion();
+fusionIOSDecl.setDeclination(15.0); // +15° magnetic declination
+fusionIOSDecl.handleDeviceOrientation({
+    alpha: 0,
+    beta: 90,
+    gamma: 0,
+    webkitCompassHeading: 90.0, // Already True North 90°
+    webkitCompassAccuracy: 10,
+    timeStamp: 25000
+});
+fusionIOSDecl.update(25000);
+assert.ok(Math.abs(fusionIOSDecl.heading - 90.0) < 0.5, `iOS webkitCompassHeading is True North, must not add declination! Expected 90°, got ${fusionIOSDecl.heading}`);
+console.log("  ✓ iOS webkitCompassHeading Declination Isolation PASSED!");
+
 console.log("\n>>> ALL ORIENTATION FUSION TESTS PASSED! <<<\n");
+
 

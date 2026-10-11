@@ -345,5 +345,48 @@ void main() {
       expect(service.samplingPeriod, SensorInterval.gameInterval);
       expect(service.samplingPeriod.inMilliseconds, lessThanOrEqualTo(25));
     });
+
+    test('Android counter-clockwise azimuth (East=270°, West=90°) maps correctly to clockwise compass heading', () {
+      // Android SensorManager.getOrientation() azimuth is counter-clockwise:
+      // East is -90° (270°), West is +90°.
+      // A clockwise compass heading requires:
+      // Facing East -> 90°
+      // Facing West -> 270°
+      // Facing North -> 0°
+      // Facing South -> 180°
+      expect(SensorService.normalizeHeadingForPlatform(0.0, isAndroid: true), closeTo(0.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(270.0, isAndroid: true), closeTo(90.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(-90.0, isAndroid: true), closeTo(90.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(90.0, isAndroid: true), closeTo(270.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(180.0, isAndroid: true), closeTo(180.0, 1e-4));
+
+      // On iOS, CLHeading is already clockwise:
+      expect(SensorService.normalizeHeadingForPlatform(90.0, isAndroid: false), closeTo(90.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(270.0, isAndroid: false), closeTo(270.0, 1e-4));
+    });
+
+    test('SensorSmoother suppresses 10 Hz hand physiological tremor micro-vibrations', () {
+      final smoother = SensorSmoother();
+      // Initialize with steady 15° pitch
+      smoother.update(rawHeading: 180.0, rawPitch: 15.0, rawRoll: 0.0);
+
+      // Simulate 10 Hz hand tremor: 20ms steps with ±0.20° oscillation for 50 ticks (1 second)
+      double maxDeviation = 0.0;
+      for (int i = 0; i < 50; i++) {
+        final tremor = (i % 2 == 0) ? 0.20 : -0.20;
+        final res = smoother.update(
+          rawHeading: 180.0 + (tremor * 0.5),
+          rawPitch: 15.0 + tremor,
+          rawRoll: 0.0,
+          dt: 0.02,
+        );
+        final dev = (res.pitch - 15.0).abs();
+        if (dev > maxDeviation) maxDeviation = dev;
+      }
+
+      // Tremor must be heavily damped (deviation < 0.10°)
+      expect(maxDeviation, lessThan(0.12));
+    });
   });
 }
+

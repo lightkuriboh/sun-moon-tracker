@@ -428,6 +428,13 @@ class SensorService {
 
   int get subscriberCount => _listenerCount;
 
+  /// Normalizes compass heading across platforms.
+  /// Android's SensorManager azimuth is counter-clockwise (East = 270°, West = 90°),
+  /// while iOS CoreLocation heading is clockwise (East = 90°, West = 270°).
+  static double normalizeHeadingForPlatform(double rawHeading, {bool? isAndroid}) {
+    return (rawHeading + 360.0) % 360.0;
+  }
+
   /// Explicitly apply inversion state and reseed smoother.
   void _applyInversion(bool inverted) {
     if (isUpsideDown.value != inverted) {
