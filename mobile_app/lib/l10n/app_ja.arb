@@ -56,5 +56,6 @@
   "sunTerrainCalcTitle": "地形仰角と太陽遮蔽",
   "distanceBearingCalcTitle": "距離と方位角",
   "calculateBtn": "計算する",
-  "resultsTitle": "計算結果"
+  "resultsTitle": "計算結果",
+  "pressBackAgainToExit": "もう一度戻るを押すと終了します"
 }

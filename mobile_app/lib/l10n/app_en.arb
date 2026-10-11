@@ -63,5 +63,6 @@
   "sunTerrainCalcTitle": "Sun & Terrain Elevation",
   "distanceBearingCalcTitle": "Distance & Bearing",
   "calculateBtn": "Calculate",
-  "resultsTitle": "Results"
+  "resultsTitle": "Results",
+  "pressBackAgainToExit": "Press back again to exit"
 }

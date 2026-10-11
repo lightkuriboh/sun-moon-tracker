@@ -56,5 +56,6 @@
   "sunTerrainCalcTitle": "Góc khuất địa hình & Mặt trời",
   "distanceBearingCalcTitle": "Khoảng cách & Phương vị",
   "calculateBtn": "Tính toán",
-  "resultsTitle": "Kết quả"
+  "resultsTitle": "Kết quả",
+  "pressBackAgainToExit": "Nhấn quay lại lần nữa để thoát"
 }

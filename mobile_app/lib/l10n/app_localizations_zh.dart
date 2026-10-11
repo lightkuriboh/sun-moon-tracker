@@ -181,6 +181,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get resultsTitle => '计算结果';
+
+  @override
+  String get pressBackAgainToExit => '再次点击返回键退出应用';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -359,6 +362,9 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get resultsTitle => '计算结果';
+
+  @override
+  String get pressBackAgainToExit => '再次点击返回键退出应用';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -537,4 +543,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get resultsTitle => '計算結果';
+
+  @override
+  String get pressBackAgainToExit => '再次點擊返回鍵結束應用程式';
 }

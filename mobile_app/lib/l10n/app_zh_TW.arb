@@ -56,5 +56,6 @@
   "sunTerrainCalcTitle": "太陽與地形仰角",
   "distanceBearingCalcTitle": "距離與方位角",
   "calculateBtn": "計算",
-  "resultsTitle": "計算結果"
+  "resultsTitle": "計算結果",
+  "pressBackAgainToExit": "再次點擊返回鍵結束應用程式"
 }

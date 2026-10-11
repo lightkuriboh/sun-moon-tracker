@@ -85,6 +85,23 @@ void main() {
       expect(l10n.filterStars(2), equals('✨ 星座 (2)'));
     });
 
+    test('pressBackAgainToExit is localized across all languages', () async {
+      final en = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(en.pressBackAgainToExit, equals('Press back again to exit'));
+
+      final vi = await AppLocalizations.delegate.load(const Locale('vi'));
+      expect(vi.pressBackAgainToExit, equals('Nhấn quay lại lần nữa để thoát'));
+
+      final ja = await AppLocalizations.delegate.load(const Locale('ja'));
+      expect(ja.pressBackAgainToExit, equals('もう一度戻るを押すと終了します'));
+
+      final zh = await AppLocalizations.delegate.load(const Locale('zh'));
+      expect(zh.pressBackAgainToExit, equals('再次点击返回键退出应用'));
+
+      final zhTW = await AppLocalizations.delegate.load(const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant', countryCode: 'TW'));
+      expect(zhTW.pressBackAgainToExit, equals('再次點擊返回鍵結束應用程式'));
+    });
+
     testWidgets('FieldKitView renders translated titles with Vietnamese locale', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(

@@ -181,4 +181,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get resultsTitle => '計算結果';
+
+  @override
+  String get pressBackAgainToExit => 'もう一度戻るを押すと終了します';
 }

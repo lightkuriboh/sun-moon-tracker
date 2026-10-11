@@ -185,4 +185,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get resultsTitle => 'Kết quả';
+
+  @override
+  String get pressBackAgainToExit => 'Nhấn quay lại lần nữa để thoát';
 }

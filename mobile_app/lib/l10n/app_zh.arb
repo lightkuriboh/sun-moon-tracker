@@ -56,5 +56,6 @@
   "sunTerrainCalcTitle": "太阳与地形仰角",
   "distanceBearingCalcTitle": "距离与方位角",
   "calculateBtn": "计算",
-  "resultsTitle": "计算结果"
+  "resultsTitle": "计算结果",
+  "pressBackAgainToExit": "再次点击返回键退出应用"
 }

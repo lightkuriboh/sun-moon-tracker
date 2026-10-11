@@ -337,6 +337,27 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     }
   }
 
+  DateTime? _lastBackPressTime;
+
+  Future<void> _handleBackPress(BuildContext context) async {
+    final now = DateTime.now();
+    if (_lastBackPressTime == null || now.difference(_lastBackPressTime!) > const Duration(seconds: 2)) {
+      _lastBackPressTime = now;
+      final l10n = AppLocalizations.of(context);
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(l10n?.pressBackAgainToExit ?? "Press back again to exit"),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    await SystemNavigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -344,7 +365,13 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     final m = _minuteOfDay % 60;
     final timeStr = '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}${_isLiveTime ? " (LIVE)" : ""}';
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) async {
+        if (didPop) return;
+        await _handleBackPress(context);
+      },
+      child: Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF0B1120),
         title: Row(
@@ -798,6 +825,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 

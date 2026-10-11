@@ -185,4 +185,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get resultsTitle => 'Results';
+
+  @override
+  String get pressBackAgainToExit => 'Press back again to exit';
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/main.dart';
 import 'package:mobile_app/views/ar_camera_view.dart';
@@ -149,6 +150,49 @@ void main() {
         await tester.drag(sliderFinder.first, const Offset(50, 0));
         await tester.pumpAndSettle();
       }
+    });
+
+    testWidgets('Back gesture intercepts exit and displays SnackBar toast', (WidgetTester tester) async {
+      await tester.pumpWidget(const LandscapeHelperApp());
+      await tester.pumpAndSettle();
+
+      // Trigger system back navigation / gesture
+      final popHandled = await tester.binding.handlePopRoute();
+      expect(popHandled, isTrue);
+      await tester.pump();
+
+      // Verify exit confirmation SnackBar is displayed
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Press back again to exit'), findsOneWidget);
+    });
+
+    testWidgets('Second back gesture within 2s triggers SystemNavigator.pop exit', (WidgetTester tester) async {
+      bool exitInvoked = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (MethodCall methodCall) async {
+          if (methodCall.method == 'SystemNavigator.pop') {
+            exitInvoked = true;
+          }
+          return null;
+        },
+      );
+
+      await tester.pumpWidget(const LandscapeHelperApp());
+      await tester.pumpAndSettle();
+
+      // First back press shows SnackBar
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(exitInvoked, isFalse);
+      expect(find.text('Press back again to exit'), findsOneWidget);
+
+      // Second back press within 2s invokes SystemNavigator.pop
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(exitInvoked, isTrue);
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
     });
   });
 }
