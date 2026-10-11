@@ -42,7 +42,8 @@ node tests/test_declination.js
 node tests/test_sky_sphere.js
 node tests/test_ar_view.js
 node tests/test_compass_3d.js
-echo "✓ Web PWA test suites (astronomy, field kit, feature gate, i18n, meteor shower, quat, fusion, declination, sky sphere, ar view, compass 3d) verified successfully!"
+node tests/test_golden_vectors.js
+echo "✓ Web PWA test suites (astronomy, field kit, feature gate, i18n, meteor shower, quat, fusion, declination, sky sphere, ar view, compass 3d, golden vectors) verified successfully!"
 
 # 3. Test Flutter Mobile App
 echo ""

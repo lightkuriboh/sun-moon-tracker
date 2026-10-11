@@ -6,8 +6,8 @@
  * coordinate projections.
  */
 
-const DEG2RAD = Math.PI / 180.0;
-const RAD2DEG = 180.0 / Math.PI;
+export const DEG2RAD = Math.PI / 180.0;
+export const RAD2DEG = 180.0 / Math.PI;
 
 /**
  * Returns an identity quaternion [0, 0, 0, 1].

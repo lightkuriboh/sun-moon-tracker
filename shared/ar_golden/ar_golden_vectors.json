@@ -1,0 +1,135 @@
+{
+  "camera": {
+    "width": 360,
+    "height": 640,
+    "fovH_deg": 65.0,
+    "cx": 180.0,
+    "cy": 320.0,
+    "focalLength": 282.5434199589334
+  },
+  "euler_cases": [
+    {
+      "id": "E1_north_horizon",
+      "alpha": 0.0,
+      "beta": 90.0,
+      "gamma": 0.0,
+      "expected_heading": 0.0,
+      "expected_pitch": 0.0
+    },
+    {
+      "id": "E1_east_horizon",
+      "alpha": 270.0,
+      "beta": 90.0,
+      "gamma": 0.0,
+      "expected_heading": 90.0,
+      "expected_pitch": 0.0
+    },
+    {
+      "id": "E1_south_horizon",
+      "alpha": 180.0,
+      "beta": 90.0,
+      "gamma": 0.0,
+      "expected_heading": 180.0,
+      "expected_pitch": 0.0
+    },
+    {
+      "id": "E1_west_horizon",
+      "alpha": 90.0,
+      "beta": 90.0,
+      "gamma": 0.0,
+      "expected_heading": 270.0,
+      "expected_pitch": 0.0
+    },
+    {
+      "id": "E1_ne_tilted",
+      "alpha": 315.0,
+      "beta": 120.0,
+      "gamma": 0.0,
+      "expected_heading": 45.0,
+      "expected_pitch": 30.0
+    },
+    {
+      "id": "E1_sw_high_pitch",
+      "alpha": 135.0,
+      "beta": 150.0,
+      "gamma": 0.0,
+      "expected_heading": 225.0,
+      "expected_pitch": 60.0
+    }
+  ],
+  "declination_cases": [
+    {
+      "id": "E3_negative_declination",
+      "mag_heading": 90.0,
+      "declination": -10.0,
+      "expected_true_heading": 80.0
+    },
+    {
+      "id": "E3_zero_declination",
+      "mag_heading": 90.0,
+      "declination": 0.0,
+      "expected_true_heading": 90.0
+    },
+    {
+      "id": "E3_positive_declination",
+      "mag_heading": 90.0,
+      "declination": 15.0,
+      "expected_true_heading": 105.0
+    }
+  ],
+  "projection_cases": [
+    {
+      "id": "P1_center_boresight",
+      "camera_heading": 0.0,
+      "camera_pitch": 0.0,
+      "camera_roll": 0.0,
+      "object_azimuth": 0.0,
+      "object_altitude": 0.0,
+      "expected_u": 180.0,
+      "expected_v": 320.0,
+      "visible": true
+    },
+    {
+      "id": "P2_horizontal_offset",
+      "camera_heading": 0.0,
+      "camera_pitch": 0.0,
+      "camera_roll": 0.0,
+      "object_azimuth": 10.0,
+      "object_altitude": 0.0,
+      "expected_u": 229.8200388915831,
+      "expected_v": 320.0,
+      "visible": true
+    },
+    {
+      "id": "P3_vertical_offset",
+      "camera_heading": 0.0,
+      "camera_pitch": 0.0,
+      "camera_roll": 0.0,
+      "object_azimuth": 0.0,
+      "object_altitude": 10.0,
+      "expected_u": 180.0,
+      "expected_v": 270.1799611084169,
+      "visible": true
+    },
+    {
+      "id": "P4_east_elevated_boresight",
+      "camera_heading": 90.0,
+      "camera_pitch": 20.0,
+      "camera_roll": 0.0,
+      "object_azimuth": 90.0,
+      "object_altitude": 20.0,
+      "expected_u": 180.0,
+      "expected_v": 320.0,
+      "visible": true
+    },
+    {
+      "id": "P5_behind_camera",
+      "camera_heading": 0.0,
+      "camera_pitch": 0.0,
+      "camera_roll": 0.0,
+      "object_azimuth": 120.0,
+      "object_altitude": 0.0,
+      "visible": false
+    }
+  ]
+}

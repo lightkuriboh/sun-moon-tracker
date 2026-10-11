@@ -551,6 +551,9 @@ class AROverlayPainter extends CustomPainter {
     return _projectENU(v, size);
   }
 
+  @visibleForTesting
+  Offset? projectForTest(double az, double alt, Size size) => _project(az, alt, size);
+
   /// True 3D Pinhole Camera Perspective Projection from 3D ENU world coordinates.
   Offset? _projectENU(Vector3 v, Size size) {
     final xc = v.x * _rx + v.y * _ry + v.z * _rz;
