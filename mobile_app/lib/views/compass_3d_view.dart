@@ -447,14 +447,16 @@ class _Compass3DViewState extends State<Compass3DView> {
   void _showCalibrationModal(BuildContext context) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF0F172A),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
+        return SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
@@ -523,7 +525,9 @@ class _Compass3DViewState extends State<Compass3DView> {
                     children: [
                       Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
                       const SizedBox(width: 8),
-                      Text("Sensor Status: $label", style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+                      Flexible(
+                        child: Text("Sensor Status: $label", style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+                      ),
                     ],
                   );
                 },
@@ -544,10 +548,11 @@ class _Compass3DViewState extends State<Compass3DView> {
               ),
             ],
           ),
-        );
-      },
-    );
-  }
+        ),
+      );
+    },
+  );
+}
 
   void _showTrimSheet(BuildContext context) {
     final sensor = SensorService();
