@@ -143,50 +143,14 @@ export class OrientationFusion {
                 return false;
             }
         } else {
-            // Android / Standard Browsers
-            await this._tryInitGenericSensors();
+            // Android / Standard Browsers: attach deviceorientationabsolute and deviceorientation
             this.attachListeners();
             return true;
         }
     }
 
     async _tryInitGenericSensors() {
-        if (typeof window === 'undefined' || !('AbsoluteOrientationSensor' in window)) {
-            return false;
-        }
-
-        try {
-            // Check permissions if Permissions API is supported
-            if (navigator.permissions) {
-                const results = await Promise.allSettled([
-                    navigator.permissions.query({ name: 'accelerometer' }),
-                    navigator.permissions.query({ name: 'magnetometer' }),
-                    navigator.permissions.query({ name: 'gyroscope' })
-                ]);
-                const anyDenied = results.some(r => r.status === 'fulfilled' && r.value.state === 'denied');
-                if (anyDenied) return false;
-            }
-
-            const sensor = new window.AbsoluteOrientationSensor({ frequency: 60, referenceFrame: 'screen' });
-            sensor.addEventListener('reading', () => {
-                this.activeSource = 'generic-sensor';
-                this.gyroAvailable = true;
-                this.compassAvailable = true;
-                this.compassAccuracy = 5.0; // Hardware-fused sensor accuracy
-                this._onGenericSensorReading(sensor.quaternion);
-            });
-            sensor.addEventListener('error', (e) => {
-                console.warn("AbsoluteOrientationSensor error:", e.error);
-                this._stopGenericSensor();
-            });
-
-            sensor.start();
-            this._absoluteSensor = sensor;
-            return true;
-        } catch (e) {
-            console.warn("Generic Sensor API init failed, using standard events:", e);
-            return false;
-        }
+        return false;
     }
 
     _stopGenericSensor() {
@@ -230,13 +194,8 @@ export class OrientationFusion {
         if (this._listenersAttached || typeof window === 'undefined') return;
         this._listenersAttached = true;
 
-        // If AbsoluteOrientationSensor is already running, skip attaching conflicting listeners
-        if (this._absoluteSensor) return;
-
-        // Check if deviceorientationabsolute is available (Standard Android Chrome for absolute North)
-        if ('ondeviceorientationabsolute' in window) {
-            window.addEventListener('deviceorientationabsolute', this._boundOrientationAbsoluteHandler, true);
-        }
+        // Listen for deviceorientationabsolute (Standard on Android Chrome for absolute North)
+        window.addEventListener('deviceorientationabsolute', this._boundOrientationAbsoluteHandler, true);
         // General deviceorientation (iOS or relative fallback)
         window.addEventListener('deviceorientation', this._boundOrientationHandler, true);
     }
@@ -271,10 +230,10 @@ export class OrientationFusion {
         this.compassAvailable = true;
         this.compassAccuracy = 10.0;
 
-        // In Chrome on Android, e.alpha is clockwise compass heading (0° = North, 90° = East, 270° = West).
-        // quatFromW3CEuler expects counter-clockwise angle around +Z (Earth Up).
-        // To align clockwise compass heading with right-handed ENU coordinates:
-        this._rawAlpha = (360.0 - (e.alpha % 360.0) + 360.0) % 360.0;
+        // In W3C DeviceOrientation / deviceorientationabsolute:
+        // e.alpha represents counter-clockwise rotation around +Z (0°=North, 90°=West, 180°=South, 270°=East).
+        // quatFromW3CEuler natively expects counter-clockwise rotation around +Z.
+        this._rawAlpha = (e.alpha % 360.0 + 360.0) % 360.0;
         this._rawBeta = e.beta;
         this._rawGamma = e.gamma;
 
@@ -322,11 +281,12 @@ export class OrientationFusion {
             const qScreen = quatFromAxisAngle([0, 0, 1], -this._screenAngle * DEG2RAD);
             const qRawCam = quatMultiply(quatMultiply(qW3C, qScreen), [1, 0, 0, 0]);
             const relEuler = quatGetHeadingPitchRoll(qRawCam);
-            const relCamHeading = relEuler.heading;
+            // Seamless relative heading reference: matches webkitCompassHeading whether phone is held upright or flat
+            const relRefHeading = relEuler.compassHeading;
 
             // Track angular velocity of camera rotation
-            const dH = shortestAngleDeg(this.heading, this._prevHeading);
-            this._prevHeading = this.heading;
+            const dH = shortestAngleDeg(this.compassHeading, this._prevHeading);
+            this._prevHeading = this.compassHeading;
             const instantSpeed = Math.abs(dH) / dt;
             this._angularVelocityH = this._angularVelocityH * 0.8 + instantSpeed * 0.2;
 
@@ -335,9 +295,8 @@ export class OrientationFusion {
             // Do NOT add this.declination here to prevent double-correcting magnetic declination!
             const measCompassHeading = (e.webkitCompassHeading + this._screenAngle + this.calibrationOffset + 3600.0) % 360.0;
             
-            // True yaw offset is the angular difference between measured heading and relative camera heading
-            // Note: heading is clockwise from North, so a rotation around Z counter-clockwise needs negative sign
-            const currentDelta = shortestAngleDeg(measCompassHeading, relCamHeading);
+            // True yaw offset is the angular difference between measured heading and relative reference heading
+            const currentDelta = shortestAngleDeg(measCompassHeading, relRefHeading);
 
             if (!this._yawOffsetInitialized) {
                 // Initial sample snaps to compass
@@ -346,12 +305,14 @@ export class OrientationFusion {
                 this._yawInitTime = now;
             } else {
                 // Strict Gating:
-                // Magnetometer tilt compensation is only reliable when phone is reasonably level.
-                // When looking high up into sky or down, FREEZE yawOffset and rely entirely on gyroscope!
-                const pitchModerate = (Math.abs(this.pitch) <= 35.0);
-                const rollModerate = (Math.abs(this.roll) <= 20.0);
-                const motionStable = (this._angularVelocityH < 15.0);
-                const accuracyGood = (this.compassAccuracy <= 25.0);
+                // When phone is flat (deviceTilt < 35°), phone acts as a classic horizontal compass disc.
+                // Magnetometer tilt compensation is in its optimal state, so ALWAYS allow calibration update!
+                // When phone is upright, gate if user pitches high up into sky (>35°) or rolls heavily (>25°).
+                const isFlat = (this.deviceTilt < 35.0);
+                const pitchModerate = isFlat || (Math.abs(this.pitch) <= 35.0);
+                const rollModerate = isFlat || (Math.abs(this.roll) <= 25.0);
+                const motionStable = (this._angularVelocityH < 25.0);
+                const accuracyGood = (this.compassAccuracy <= 30.0);
 
                 if (pitchModerate && rollModerate && motionStable && accuracyGood) {
                     const diff = shortestAngleDeg(currentDelta, this._yawOffset);
@@ -366,7 +327,7 @@ export class OrientationFusion {
             this.activeSource = 'dev-orient-absolute';
             this.compassAvailable = true;
             this.compassAccuracy = 10.0;
-            this._rawAlpha = (360.0 - (e.alpha % 360.0) + 360.0) % 360.0;
+            this._rawAlpha = (e.alpha % 360.0 + 360.0) % 360.0;
             this._rawBeta = e.beta;
             this._rawGamma = e.gamma;
             this._yawOffset = this.declination + this.calibrationOffset;
@@ -489,14 +450,73 @@ export class OrientationFusion {
      * Nudge yaw offset manually (e.g. from user drag or calibration slider).
      */
     nudgeYaw(deltaHeadingDeg) {
+        if (typeof deltaHeadingDeg !== 'number' || isNaN(deltaHeadingDeg)) return;
         if (this.gyroAvailable) {
             this.calibrationOffset = (this.calibrationOffset + deltaHeadingDeg + 3600.0) % 360.0;
-            this._yawOffset = this.declination + this.calibrationOffset;
+            if (this.activeSource === 'ios-compass') {
+                this._yawOffset = (this._yawOffset + deltaHeadingDeg + 3600.0) % 360.0;
+            } else {
+                this._yawOffset = this.declination + this.calibrationOffset;
+            }
             this._computeTargetQuat();
         } else {
             this.manualHeading = (this.manualHeading + deltaHeadingDeg + 360.0) % 360.0;
             this._computeTargetQuat();
         }
+    }
+
+    /**
+     * Explicitly set manual calibration trim offset (in degrees).
+     */
+    setCalibrationOffset(offsetDeg) {
+        if (typeof offsetDeg !== 'number' || isNaN(offsetDeg)) return;
+        const clamped = ((offsetDeg % 360.0) + 360.0) % 360.0;
+        const diff = shortestAngleDeg(clamped, this.calibrationOffset);
+        this.calibrationOffset = clamped;
+        if (this.activeSource === 'ios-compass') {
+            this._yawOffset = ((this._yawOffset + diff + 3600.0) % 360.0);
+        } else {
+            this._yawOffset = this.declination + this.calibrationOffset;
+        }
+        this._computeTargetQuat();
+    }
+
+    /**
+     * Resets manual calibration trim offset to 0°.
+     */
+    resetCalibration() {
+        this.setCalibrationOffset(0.0);
+    }
+
+    /**
+     * One-tap manual alignment: aligns camera heading to a known celestial azimuth (e.g. Sun or Moon).
+     */
+    alignToAzimuth(targetAzimuthDeg) {
+        if (typeof targetAzimuthDeg !== 'number' || isNaN(targetAzimuthDeg)) return;
+        const diff = shortestAngleDeg(targetAzimuthDeg, this.heading);
+        this.nudgeYaw(diff);
+    }
+
+    /**
+     * Returns categorized compass accuracy status and metadata.
+     */
+    getCompassAccuracyInfo() {
+        if (!this.compassAvailable) {
+            return { level: 'unreliable', label: 'Uncalibrated / Unavailable', color: '#ef4444' };
+        }
+        if (this.compassAccuracy === null) {
+            return { level: 'unknown', label: 'Unknown Accuracy', color: '#94a3b8' };
+        }
+        if (this.compassAccuracy <= 15) {
+            return { level: 'high', label: 'High Accuracy (Calibrated)', color: '#10b981' };
+        }
+        if (this.compassAccuracy <= 25) {
+            return { level: 'medium', label: 'Medium Accuracy', color: '#f59e0b' };
+        }
+        if (this.compassAccuracy <= 35) {
+            return { level: 'low', label: 'Low Accuracy (Needs calibration)', color: '#fb923c' };
+        }
+        return { level: 'unreliable', label: 'Unreliable (Wave phone in figure-8)', color: '#ef4444' };
     }
 
     setManualPose(headingDeg, pitchDeg) {

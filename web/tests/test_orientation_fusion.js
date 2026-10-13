@@ -18,9 +18,9 @@ console.log("  ✓ Manual Desktop Drag Mode PASSED!");
 // TEST 2: Android Absolute Orientation Mode
 console.log("[TEST 2] Android Absolute Orientation Mode...");
 const fusionAndroid = new OrientationFusion();
-// Upright device facing East (Clockwise compass heading Alpha = 90°, Beta = 90°, Gamma = 0°)
+// Upright device facing East in W3C coordinates (counter-clockwise from North: Alpha = 270°, Beta = 90°, Gamma = 0°)
 fusionAndroid.handleDeviceOrientation({
-    alpha: 90,
+    alpha: 270,
     beta: 90,
     gamma: 0,
     absolute: true,
@@ -118,9 +118,9 @@ console.log("  ✓ Continuous Euler Flip PASSED!");
 // TEST 5: Android Stream Immunity (Interleaving relative events must be ignored)
 console.log("[TEST 5] Android Stream Immunity (Ignore relative events when absolute is active)...");
 const fusionInterleave = new OrientationFusion();
-// 1. Android absolute event arrives (Heading 120°)
+// 1. Android absolute event arrives (Facing azimuth 120° East-South-East -> W3C Alpha = 360 - 120 = 240°)
 fusionInterleave.handleDeviceOrientationAbsolute({
-    alpha: 120, // Clockwise compass heading 120°
+    alpha: 240, // W3C alpha for azimuth 120°
     beta: 90,
     gamma: 0
 });
@@ -175,7 +175,7 @@ console.log("[TEST 7] Magnetic Declination True North Alignment...");
 const fusionDecl = new OrientationFusion();
 fusionDecl.setDeclination(15.0); // +15° East declination (e.g. Seattle)
 fusionDecl.handleDeviceOrientationAbsolute({
-    alpha: 90, // Magnetic 90° East
+    alpha: 270, // Magnetic 90° East in W3C (alpha = 270°)
     beta: 90,
     gamma: 0
 });
@@ -187,9 +187,9 @@ console.log("  ✓ Magnetic Declination PASSED!");
 // TEST 8: Phone Flat on Surface (3D Compass Face-Up Parity)
 console.log("[TEST 8] Phone Flat on Surface (Compass Disc Face-Up Parity)...");
 const fusionFlat = new OrientationFusion();
-// Placed flat face up on table pointing East (Beta = 0, Gamma = 0, Alpha = 90)
+// Placed flat face up on table pointing East in W3C (Beta = 0, Gamma = 0, Alpha = 270)
 fusionFlat.handleDeviceOrientationAbsolute({
-    alpha: 90,
+    alpha: 270,
     beta: 0,
     gamma: 0
 });
@@ -207,7 +207,7 @@ console.log("  ✓ Phone Flat on Surface PASSED!");
 console.log("[TEST 9] Manual Drag and Nudge Yaw Trim...");
 const fusionTrim = new OrientationFusion();
 fusionTrim.handleDeviceOrientationAbsolute({
-    alpha: 90,
+    alpha: 270, // East in W3C (heading = 90)
     beta: 90,
     gamma: 0
 });
@@ -305,24 +305,24 @@ console.log("  ✓ iOS Gyro-Compass Continuous Pan Simulation PASSED!");
 // TEST 13: Android deviceorientationabsolute East-West Correct Orientation
 console.log("[TEST 13] Android deviceorientationabsolute East-West Orientation Test...");
 const fusionAndroidEast = new OrientationFusion();
-// When Android device points East, Chrome sends alpha = 90° (clockwise compass heading)
+// When Android device points East, W3C specification alpha is 270° (counter-clockwise from North)
 fusionAndroidEast.handleDeviceOrientationAbsolute({
-    alpha: 90,
-    beta: 90,
-    gamma: 0
-});
-fusionAndroidEast.update(20000);
-assert.ok(Math.abs(fusionAndroidEast.heading - 90.0) < 0.5, `Facing East with alpha=90 should yield heading 90°, got ${fusionAndroidEast.heading}`);
-
-const fusionAndroidWest = new OrientationFusion();
-// When Android device points West, Chrome sends alpha = 270°
-fusionAndroidWest.handleDeviceOrientationAbsolute({
     alpha: 270,
     beta: 90,
     gamma: 0
 });
+fusionAndroidEast.update(20000);
+assert.ok(Math.abs(fusionAndroidEast.heading - 90.0) < 0.5, `Facing East with alpha=270 should yield heading 90°, got ${fusionAndroidEast.heading}`);
+
+const fusionAndroidWest = new OrientationFusion();
+// When Android device points West, W3C specification alpha is 90° (counter-clockwise from North)
+fusionAndroidWest.handleDeviceOrientationAbsolute({
+    alpha: 90,
+    beta: 90,
+    gamma: 0
+});
 fusionAndroidWest.update(20000);
-assert.ok(Math.abs(fusionAndroidWest.heading - 270.0) < 0.5, `Facing West with alpha=270 should yield heading 270°, got ${fusionAndroidWest.heading}`);
+assert.ok(Math.abs(fusionAndroidWest.heading - 270.0) < 0.5, `Facing West with alpha=90 should yield heading 270°, got ${fusionAndroidWest.heading}`);
 console.log("  ✓ Android deviceorientationabsolute East-West Orientation PASSED!");
 
 // TEST 14: iOS webkitCompassHeading does not double-add declination after GPS
@@ -340,6 +340,69 @@ fusionIOSDecl.handleDeviceOrientation({
 fusionIOSDecl.update(25000);
 assert.ok(Math.abs(fusionIOSDecl.heading - 90.0) < 0.5, `iOS webkitCompassHeading is True North, must not add declination! Expected 90°, got ${fusionIOSDecl.heading}`);
 console.log("  ✓ iOS webkitCompassHeading Declination Isolation PASSED!");
+
+// TEST 15: alignToAzimuth, setCalibrationOffset, and resetCalibration
+console.log("[TEST 15] alignToAzimuth & Calibration Reset...");
+const fusionAlign = new OrientationFusion();
+fusionAlign.handleDeviceOrientationAbsolute({
+    alpha: 270, // heading = 90° East
+    beta: 90,
+    gamma: 0
+});
+fusionAlign.update(30000);
+assert.ok(Math.abs(fusionAlign.heading - 90.0) < 0.2);
+
+// User points camera at Sun (known azimuth 135° SE) and taps "Align to Sun"
+fusionAlign.alignToAzimuth(135.0);
+for (let t = 30050; t <= 30500; t += 50) fusionAlign.update(t);
+assert.ok(Math.abs(fusionAlign.heading - 135.0) < 0.5, `Expected aligned heading 135°, got ${fusionAlign.heading}`);
+assert.ok(Math.abs(fusionAlign.calibrationOffset - 45.0) < 0.5, `Expected calibOffset 45°, got ${fusionAlign.calibrationOffset}`);
+
+// Reset calibration back to 0°
+fusionAlign.resetCalibration();
+for (let t = 30550; t <= 31000; t += 50) fusionAlign.update(t);
+assert.ok(Math.abs(fusionAlign.heading - 90.0) < 0.5, `Expected heading back to 90°, got ${fusionAlign.heading}`);
+assert.strictEqual(fusionAlign.calibrationOffset, 0.0);
+console.log("  ✓ alignToAzimuth & Calibration Reset PASSED!");
+
+// TEST 16: Compass Accuracy Categorization
+console.log("[TEST 16] Compass Accuracy Categorization...");
+const fusionAcc = new OrientationFusion();
+assert.strictEqual(fusionAcc.getCompassAccuracyInfo().level, 'unreliable'); // no compass yet
+
+fusionAcc.compassAvailable = true;
+fusionAcc.compassAccuracy = 10;
+assert.strictEqual(fusionAcc.getCompassAccuracyInfo().level, 'high');
+
+fusionAcc.compassAccuracy = 22;
+assert.strictEqual(fusionAcc.getCompassAccuracyInfo().level, 'medium');
+
+fusionAcc.compassAccuracy = 30;
+assert.strictEqual(fusionAcc.getCompassAccuracyInfo().level, 'low');
+
+fusionAcc.compassAccuracy = 45;
+assert.strictEqual(fusionAcc.getCompassAccuracyInfo().level, 'unreliable');
+console.log("  ✓ Compass Accuracy Categorization PASSED!");
+
+// TEST 17: Flat Surface Compass Stability (Gimbal Lock & Roll Free)
+console.log("[TEST 17] Flat Surface Compass Stability & Zero Roll Singularity...");
+const fusionFlatStability = new OrientationFusion();
+// On iOS flat on table, rotating from North to East (0° -> 90°)
+for (let deg = 0; deg <= 90; deg += 30) {
+    const a = (360 - deg) % 360;
+    fusionFlatStability.handleDeviceOrientation({
+        alpha: a,
+        beta: 0.1, // slight table wobble
+        gamma: -0.1,
+        webkitCompassHeading: deg,
+        webkitCompassAccuracy: 10
+    });
+    for (let t = 0; t < 200; t += 50) fusionFlatStability.update(40000 + deg * 10 + t);
+    assert.ok(Math.abs(fusionFlatStability.compassHeading - deg) < 1.0, `Expected compassHeading ~${deg}°, got ${fusionFlatStability.compassHeading}`);
+    assert.ok(Math.abs(fusionFlatStability.roll) < 0.1, `Expected roll ≈ 0° when flat, got ${fusionFlatStability.roll}`);
+    assert.ok(Math.abs(fusionFlatStability.deviceTilt) < 2.0, `Expected deviceTilt ≈ 0°, got ${fusionFlatStability.deviceTilt}`);
+}
+console.log("  ✓ Flat Surface Compass Stability & Zero Roll Singularity PASSED!");
 
 console.log("\n>>> ALL ORIENTATION FUSION TESTS PASSED! <<<\n");
 

@@ -139,7 +139,53 @@ class _Compass3DViewState extends State<Compass3DView> {
             ),
             const SizedBox(height: 12),
 
-            // Mode controls (Sensor Follow, Snap Flat & Constellations)
+            // Compass Accuracy Warning Chip
+            ValueListenableBuilder<CompassAccuracy>(
+              valueListenable: SensorService().compassAccuracy,
+              builder: (context, acc, _) {
+                if (acc == CompassAccuracy.high) return const SizedBox.shrink();
+                final isUnreliable = acc == CompassAccuracy.unreliable;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: GestureDetector(
+                    onTap: () => _showCalibrationModal(context),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isUnreliable
+                            ? const Color(0xE6EF4444)
+                            : const Color(0xE6F59E0B),
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 4)],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isUnreliable ? Icons.sync_problem : Icons.rotate_right,
+                            color: Colors.white,
+                            size: 14,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            isUnreliable
+                                ? "Compass Uncalibrated • Tap to Wave ∞"
+                                : "Low Compass Accuracy • Tap to Wave ∞",
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+
+            // Mode controls (Sensor Follow, Snap Flat, Trim & Constellations)
             Wrap(
               alignment: WrapAlignment.center,
               spacing: 8,
@@ -156,6 +202,20 @@ class _Compass3DViewState extends State<Compass3DView> {
                   label: "Snap Flat",
                   active: isFlat,
                   onTap: _snapFlat,
+                ),
+                ValueListenableBuilder<double>(
+                  valueListenable: SensorService().calibrationOffset,
+                  builder: (context, offset, _) {
+                    final hasOffset = offset.abs() > 0.05;
+                    return _buildActionButton(
+                      icon: Icons.tune,
+                      label: hasOffset
+                          ? "Trim: ${offset > 0 ? "+" : ""}${offset.toStringAsFixed(0)}°"
+                          : "Trim",
+                      active: hasOffset,
+                      onTap: () => _showTrimSheet(context),
+                    );
+                  },
                 ),
                 if (widget.onOpenConstellations != null)
                   _buildActionButton(
@@ -381,6 +441,212 @@ class _Compass3DViewState extends State<Compass3DView> {
           Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
         ],
       ),
+    );
+  }
+
+  void _showCalibrationModal(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.explore, color: Color(0xFF38BDF8), size: 24),
+                  const SizedBox(width: 10),
+                  const Text(
+                    "Compass Sensor Calibration",
+                    style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white60),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E293B),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.3)),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(Icons.all_inclusive, color: Color(0xFFFFB703), size: 48),
+                    const SizedBox(height: 12),
+                    const Text(
+                      "Wave phone in a Figure-8 (∞) pattern",
+                      style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      "Hold your phone firmly and smoothly wave it through the air in an infinity (∞) shape for 5-10 seconds while rotating your wrist.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      "💡 Camera autofocus magnets and metal/magnetic cases can temporarily distort the Android magnetometer. Figure-8 movement allows Android to reset its sensor calibration matrix.",
+                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontStyle: FontStyle.italic),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              ValueListenableBuilder<CompassAccuracy>(
+                valueListenable: SensorService().compassAccuracy,
+                builder: (context, acc, _) {
+                  Color c = Colors.green;
+                  String label = "High Accuracy (Calibrated)";
+                  if (acc == CompassAccuracy.unreliable) {
+                    c = Colors.redAccent;
+                    label = "Unreliable (Wave phone in figure-8)";
+                  } else if (acc == CompassAccuracy.low) {
+                    c = Colors.orangeAccent;
+                    label = "Low Accuracy (Needs calibration)";
+                  } else if (acc == CompassAccuracy.medium) {
+                    c = Colors.amber;
+                    label = "Medium Accuracy";
+                  }
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+                      const SizedBox(width: 8),
+                      Text("Sensor Status: $label", style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF38BDF8),
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text("Done", style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _showTrimSheet(BuildContext context) {
+    final sensor = SensorService();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.tune, color: Color(0xFF38BDF8), size: 22),
+                      const SizedBox(width: 10),
+                      const Text(
+                        "Compass Heading Trim",
+                        style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white60),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ValueListenableBuilder<double>(
+                    valueListenable: sensor.calibrationOffset,
+                    builder: (context, offset, _) {
+                      return Text(
+                        "Current Offset: ${offset > 0 ? "+" : ""}${offset.toStringAsFixed(1)}°",
+                        style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16, fontWeight: FontWeight.bold),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  // Align to Sun button
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFFFB703),
+                        side: const BorderSide(color: Color(0xFFFFB703)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.wb_sunny, size: 18),
+                      label: Text("Align Current Heading to Sun (${widget.sunPosition.azimuth.toStringAsFixed(0)}°)"),
+                      onPressed: () {
+                        sensor.alignToKnownAzimuth(widget.sunPosition.azimuth);
+                        setModalState(() {});
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  // Nudge Buttons
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      _buildNudgeBtn("-5°", () { sensor.nudgeCalibration(-5.0); setModalState(() {}); }),
+                      _buildNudgeBtn("-1°", () { sensor.nudgeCalibration(-1.0); setModalState(() {}); }),
+                      _buildNudgeBtn("+1°", () { sensor.nudgeCalibration(1.0); setModalState(() {}); }),
+                      _buildNudgeBtn("+5°", () { sensor.nudgeCalibration(5.0); setModalState(() {}); }),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF334155),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        onPressed: () { sensor.resetCalibration(); setModalState(() {}); },
+                        child: const Text("Reset", style: TextStyle(color: Colors.white, fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildNudgeBtn(String label, VoidCallback onTap) {
+    return ElevatedButton(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: const Color(0xFF1E293B),
+        side: const BorderSide(color: Colors.white24),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      ),
+      onPressed: onTap,
+      child: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
     );
   }
 }

@@ -332,6 +332,21 @@ class SensorSmoother {
   }
 }
 
+/// Compass sensor calibration and accuracy level.
+enum CompassAccuracy {
+  /// Unreliable / severely uncalibrated (hard-iron distortion). Figure-8 motion required.
+  unreliable,
+
+  /// Low accuracy (sensor requires figure-8 motion).
+  low,
+
+  /// Medium accuracy.
+  medium,
+
+  /// High accuracy (fully calibrated).
+  high,
+}
+
 /// Device mount inversion mode.
 enum InversionMode {
   /// Automatically infer inversion status via accelerometer Y threshold.
@@ -395,6 +410,16 @@ class SensorService {
   final ValueNotifier<Matrix3> viewMatrix =
       ValueNotifier<Matrix3>(Matrix3.identity());
 
+  /// Compass accuracy level evaluated from Android HAL or iOS CoreLocation.
+  final ValueNotifier<CompassAccuracy> compassAccuracy =
+      ValueNotifier<CompassAccuracy>(CompassAccuracy.high);
+
+  /// Raw accuracy value reported by underlying platform (Android 0..3, iOS degrees error).
+  final ValueNotifier<double?> rawAccuracy = ValueNotifier<double?>(null);
+
+  /// User manual heading calibration offset in degrees [-180.0, +180.0].
+  final ValueNotifier<double> calibrationOffset = ValueNotifier<double>(0.0);
+
   final ValueNotifier<bool> isSensorActive = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isAvailable = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isUpsideDown = ValueNotifier<bool>(false);
@@ -433,20 +458,60 @@ class SensorService {
 
   int get subscriberCount => _listenerCount;
 
-  /// Normalizes compass heading across platforms.
-  /// Android's SensorManager azimuth is counter-clockwise (East = 270°, West = 90°),
-  /// while iOS CoreLocation heading is clockwise (East = 90°, West = 270°).
-  static double normalizeHeadingForPlatform(double rawHeading, {bool? isAndroid}) {
-    final android = isAndroid ?? (defaultTargetPlatform == TargetPlatform.android);
-    if (android) {
-      // Android SensorManager.getOrientation() azimuth is counter-clockwise (East = 270°, West = 90°).
-      // Standard clockwise compass heading (East = 90°, West = 270°):
-      final norm = (rawHeading % 360.0 + 360.0) % 360.0;
-      return (360.0 - norm) % 360.0;
-    } else {
-      // iOS CoreLocation trueHeading/magneticHeading is already clockwise:
-      return (rawHeading % 360.0 + 360.0) % 360.0;
+  /// Parses raw accuracy values into standardized CompassAccuracy enum.
+  /// Handles both Android status constants (0..3) and iOS degrees uncertainty.
+  static CompassAccuracy parseAccuracy(double? raw) {
+    if (raw == null || raw < 0) return CompassAccuracy.unreliable;
+    // Android SensorManager status constants (0=unreliable, 1=low, 2=med, 3=high)
+    if (raw <= 3.0) {
+      if (raw == 0.0) return CompassAccuracy.unreliable;
+      if (raw == 1.0) return CompassAccuracy.low;
+      if (raw == 2.0) return CompassAccuracy.medium;
+      return CompassAccuracy.high;
     }
+    // iOS deviation in degrees
+    if (raw <= 15.0) return CompassAccuracy.high;
+    if (raw <= 25.0) return CompassAccuracy.medium;
+    if (raw <= 45.0) return CompassAccuracy.low;
+    return CompassAccuracy.unreliable;
+  }
+
+  /// Sets manual calibration yaw offset in degrees.
+  void setCalibrationOffset(double offset) {
+    final normalized = ((offset % 360.0) + 540.0) % 360.0 - 180.0;
+    final delta = normalized - calibrationOffset.value;
+    calibrationOffset.value = normalized;
+    if (_hasHeadingSample) {
+      _rawTargetHeading = (_rawTargetHeading + delta + 360.0) % 360.0;
+      _smoother.reseedHeading(delta);
+      heading.value = (_smoother.smoothedHeading + 360.0) % 360.0;
+    }
+  }
+
+  /// Nudges manual calibration by [deltaDeg] (e.g. +1.0°, -5.0°).
+  void nudgeCalibration(double deltaDeg) {
+    setCalibrationOffset(calibrationOffset.value + deltaDeg);
+  }
+
+  /// Clears manual calibration offset.
+  void resetCalibration() {
+    setCalibrationOffset(0.0);
+  }
+
+  /// Aligns current heading to a known landmark/celestial azimuth (e.g. Sun azimuth).
+  void alignToKnownAzimuth(double knownAzimuth) {
+    // Current untrimmed heading:
+    final untrimmed = ((heading.value - calibrationOffset.value) % 360.0 + 360.0) % 360.0;
+    // We want: untrimmed + newOffset = knownAzimuth
+    final neededOffset = knownAzimuth - untrimmed;
+    setCalibrationOffset(neededOffset);
+  }
+
+  /// Normalizes compass heading across platforms.
+  /// flutter_compass on both Android and iOS reports standard clockwise compass heading
+  /// (North = 0°, East = 90°, South = 180°, West = 270°).
+  static double normalizeHeadingForPlatform(double rawHeading, {bool? isAndroid}) {
+    return (rawHeading % 360.0 + 360.0) % 360.0;
   }
 
   /// Explicitly apply inversion state and reseed smoother.
@@ -532,12 +597,17 @@ class SensorService {
         (CompassEvent event) {
           if (event.heading != null) {
             double h = normalizeHeadingForPlatform(event.heading!);
+            h = (h + calibrationOffset.value + 360.0) % 360.0;
             if (isUpsideDown.value) {
               h = (h + 180.0) % 360.0;
             }
             _rawTargetHeading = h;
             _hasHeadingSample = true;
             isAvailable.value = true;
+          }
+          if (event.accuracy != null) {
+            rawAccuracy.value = event.accuracy;
+            compassAccuracy.value = parseAccuracy(event.accuracy);
           }
         },
         onError: (_) {

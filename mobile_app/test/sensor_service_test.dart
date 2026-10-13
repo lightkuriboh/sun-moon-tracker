@@ -250,8 +250,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 60));
 
       expect(service.isAvailable.value, isTrue);
-      // On Android (default test platform), counter-clockwise 185° maps to (360 - 185) = 175°
-      expect(service.heading.value, closeTo(175.0, 2.0));
+      // Clockwise 185° heading preserves 185°
+      expect(service.heading.value, closeTo(185.0, 2.0));
       expect(service.pitch.value, closeTo(0.0, 5.0));
     });
 
@@ -268,8 +268,8 @@ void main() {
       expect(service.isUpsideDown.value, isTrue);
       // Pitch should remain near 0° (horizon) because effective Y is inverted (-(-9.8) = +9.8)
       expect(service.pitch.value, closeTo(0.0, 5.0));
-      // On Android, raw 10° normalizes to 350°, and upside down adds +180°: (350 + 180) % 360 = 170°
-      expect(service.heading.value, closeTo(170.0, 5.0));
+      // Clockwise raw 10° with upside down adds +180°: (10 + 180) % 360 = 190°
+      expect(service.heading.value, closeTo(190.0, 5.0));
 
       // Hysteresis: tilt back upright (y > 3.5 m/s²)
       accelController.add(AccelerometerEvent(0.0, 9.81, 0.0, DateTime.now()));
@@ -347,21 +347,16 @@ void main() {
       expect(service.samplingPeriod.inMilliseconds, lessThanOrEqualTo(25));
     });
 
-    test('Android counter-clockwise azimuth (East=270°, West=90°) maps correctly to clockwise compass heading', () {
-      // Android SensorManager.getOrientation() azimuth is counter-clockwise:
-      // East is -90° (270°), West is +90°.
-      // A clockwise compass heading requires:
-      // Facing East -> 90°
-      // Facing West -> 270°
-      // Facing North -> 0°
-      // Facing South -> 180°
+    test('Compass heading normalization preserves standard clockwise compass heading across platforms', () {
+      // flutter_compass on both Android and iOS reports standard clockwise compass heading:
+      // North = 0°, East = 90°, South = 180°, West = 270°.
       expect(SensorService.normalizeHeadingForPlatform(0.0, isAndroid: true), closeTo(0.0, 1e-4));
-      expect(SensorService.normalizeHeadingForPlatform(270.0, isAndroid: true), closeTo(90.0, 1e-4));
-      expect(SensorService.normalizeHeadingForPlatform(-90.0, isAndroid: true), closeTo(90.0, 1e-4));
-      expect(SensorService.normalizeHeadingForPlatform(90.0, isAndroid: true), closeTo(270.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(90.0, isAndroid: true), closeTo(90.0, 1e-4));
       expect(SensorService.normalizeHeadingForPlatform(180.0, isAndroid: true), closeTo(180.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(270.0, isAndroid: true), closeTo(270.0, 1e-4));
+      expect(SensorService.normalizeHeadingForPlatform(-90.0, isAndroid: true), closeTo(270.0, 1e-4));
 
-      // On iOS, CLHeading is already clockwise:
+      // On iOS, heading is also clockwise:
       expect(SensorService.normalizeHeadingForPlatform(90.0, isAndroid: false), closeTo(90.0, 1e-4));
       expect(SensorService.normalizeHeadingForPlatform(270.0, isAndroid: false), closeTo(270.0, 1e-4));
     });
@@ -408,6 +403,50 @@ void main() {
       }
 
       expect(service.roll.value, greaterThan(15.0));
+    });
+
+    test('Compass accuracy parsing correctly classifies Android and iOS statuses', () {
+      // Android sensor status constants
+      expect(SensorService.parseAccuracy(0.0), CompassAccuracy.unreliable);
+      expect(SensorService.parseAccuracy(1.0), CompassAccuracy.low);
+      expect(SensorService.parseAccuracy(2.0), CompassAccuracy.medium);
+      expect(SensorService.parseAccuracy(3.0), CompassAccuracy.high);
+      expect(SensorService.parseAccuracy(-1.0), CompassAccuracy.unreliable);
+      expect(SensorService.parseAccuracy(null), CompassAccuracy.unreliable);
+
+      // iOS degrees deviation
+      expect(SensorService.parseAccuracy(5.0), CompassAccuracy.high);
+      expect(SensorService.parseAccuracy(20.0), CompassAccuracy.medium);
+      expect(SensorService.parseAccuracy(35.0), CompassAccuracy.low);
+      expect(SensorService.parseAccuracy(60.0), CompassAccuracy.unreliable);
+    });
+
+    test('Manual calibration trim offsets and aligns heading without lag', () async {
+      service.start();
+
+      compassController.add(CompassEvent.fromList([100.0, 0.0, 3.0]));
+      accelController.add(AccelerometerEvent(0.0, 9.81, 0.0, DateTime.now()));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(service.heading.value, closeTo(100.0, 2.0));
+      expect(service.compassAccuracy.value, CompassAccuracy.high);
+
+      // Nudge +15°
+      service.nudgeCalibration(15.0);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(service.calibrationOffset.value, closeTo(15.0, 0.1));
+      expect(service.heading.value, closeTo(115.0, 2.0));
+
+      // Align to known celestial Sun azimuth at 90.0°
+      service.alignToKnownAzimuth(90.0);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(service.heading.value, closeTo(90.0, 2.0));
+
+      // Reset calibration
+      service.resetCalibration();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(service.calibrationOffset.value, closeTo(0.0, 0.1));
+      expect(service.heading.value, closeTo(100.0, 2.0));
     });
   });
 }
