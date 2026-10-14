@@ -184,4 +184,123 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pressBackAgainToExit => 'もう一度戻るを押すと終了します';
+
+  @override
+  String get compassSensorCalibration => 'コンパスセンサーキャリブレーション';
+
+  @override
+  String get wavePhoneFigure8 => 'スマートフォンを8の字（∞）に振ってください';
+
+  @override
+  String get figure8Instruction =>
+      'スマートフォンをしっかり持ち、手首を3D空間で回転させながら、空中で8の字（∞）を5〜10秒間スムーズに描いてください。';
+
+  @override
+  String get figure8Note =>
+      '💡 カメラのAF磁石や金属ケースが磁気センサーに干渉することがあります。3D回転によりAndroidのキャリブレーション球がリセットされます。';
+
+  @override
+  String sensorStatus(String status) {
+    return 'センサー状態: $status';
+  }
+
+  @override
+  String get accHigh => '高精度（調整済）';
+
+  @override
+  String get accMedium => '中精度';
+
+  @override
+  String get accLow => '低精度（要キャリブレーション）';
+
+  @override
+  String get accUnreliable => '未調整（スマートフォンを8の字に振る）';
+
+  @override
+  String get calibDoneBtn => '完了';
+
+  @override
+  String get compassHeadingTrim => 'コンパス方位角微調整';
+
+  @override
+  String currentOffset(String offset) {
+    return '現在のオフセット: $offset°';
+  }
+
+  @override
+  String alignToSunAngle(String azimuth) {
+    return '現在の方位を太陽に合わせる ($azimuth°)';
+  }
+
+  @override
+  String get resetBtn => 'リセット';
+
+  @override
+  String get uncalibratedWave => 'コンパス未調整 • タップして8の字に振る';
+
+  @override
+  String get toolFovSubtitle => '各種焦点距離とセンサーサイズに応じた画角';
+
+  @override
+  String get toolFocusStackSubtitle => '被写界深度、過焦点距離、ステップ分布';
+
+  @override
+  String get toolNightExposureSubtitle => '星像の流れを防ぐ500ルール＆NPFルール';
+
+  @override
+  String get toolNdFilterSubtitle => 'シャッタースピード補正＆バルブ撮影タイマー';
+
+  @override
+  String get toolMoonSizeSubtitle => 'センサー上の像直径と望遠フレーム占有率';
+
+  @override
+  String get toolSunTerrainSubtitle => '山岳・地形の稜線を太陽が越える仰角';
+
+  @override
+  String get toolDistanceBearingSubtitle => 'ランドマークへの測地視線とコンパス方位角';
+
+  @override
+  String get meteorRadarTitle => '☄️ 年間主要流星群ステータス';
+
+  @override
+  String get meteorRadarSubtitle => 'IMO 流星レーダー';
+
+  @override
+  String get cometsTitle => '💫 観測可能な周期彗星';
+
+  @override
+  String get cometsSubtitle => '天体暦・近日点・等級';
+
+  @override
+  String get stellarsTitle => '✨ 主要恒星と星座';
+
+  @override
+  String get stellarsSubtitle => '撮影・航法アステリズム';
+
+  @override
+  String get peakTonight => '🔥 今夜極大';
+
+  @override
+  String get active => '✨ 活動中';
+
+  @override
+  String get inactive => '非活動';
+
+  @override
+  String get aboveHorizon => '地平線の上';
+
+  @override
+  String get belowHorizon => '地平線の下';
+
+  @override
+  String get peakZhr => '極大時ZHR';
+
+  @override
+  String get radiant => '放射点';
+
+  @override
+  String get todayBtn => '今日';
+
+  @override
+  String get filterBarTitle => '表示切替:';
 }

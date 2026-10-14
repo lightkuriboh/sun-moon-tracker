@@ -73,7 +73,7 @@ class _FieldKitViewState extends State<FieldKitView> {
           id: 'fov',
           icon: '📐',
           title: l10n?.fovCalcTitle ?? 'FOV Calculator',
-          subtitle: 'Field of view across focal lengths & sensor sizes',
+          subtitle: l10n?.toolFovSubtitle ?? 'Field of view across focal lengths & sensor sizes',
           color: const Color(0xFF38BDF8),
         ),
       if (gate.isEnabled('focus_stack_calculator'))
@@ -81,7 +81,7 @@ class _FieldKitViewState extends State<FieldKitView> {
           id: 'focus_stack',
           icon: '🔍',
           title: l10n?.focusStackCalcTitle ?? 'Focus Stack Calculator',
-          subtitle: 'Depth of field, hyperfocal, & step distribution',
+          subtitle: l10n?.toolFocusStackSubtitle ?? 'Depth of field, hyperfocal, & step distribution',
           color: const Color(0xFF34D399),
         ),
       if (gate.isEnabled('night_exposure_calculator'))
@@ -89,7 +89,7 @@ class _FieldKitViewState extends State<FieldKitView> {
           id: 'night_exposure',
           icon: '🌟',
           title: l10n?.nightExposureCalcTitle ?? 'Night Sky Exposure',
-          subtitle: '500 Rule & NPF Rule to avoid star trailing',
+          subtitle: l10n?.toolNightExposureSubtitle ?? '500 Rule & NPF Rule to avoid star trailing',
           color: const Color(0xFFA855F7),
         ),
       if (gate.isEnabled('nd_filter_calculator'))
@@ -97,7 +97,7 @@ class _FieldKitViewState extends State<FieldKitView> {
           id: 'nd_filter',
           icon: '🔆',
           title: l10n?.ndFilterCalcTitle ?? 'ND Filter Calculator',
-          subtitle: 'Shutter speed adjustment & bulb exposure timer',
+          subtitle: l10n?.toolNdFilterSubtitle ?? 'Shutter speed adjustment & bulb exposure timer',
           color: const Color(0xFFFFB703),
         ),
       if (gate.isEnabled('apparent_size_calculator'))
@@ -105,7 +105,7 @@ class _FieldKitViewState extends State<FieldKitView> {
           id: 'apparent_size',
           icon: '📏',
           title: l10n?.apparentSizeCalcTitle ?? 'Moon Size Calculator',
-          subtitle: 'Apparent diameter in mm & frame percentage',
+          subtitle: l10n?.toolMoonSizeSubtitle ?? 'Apparent sensor disk diameter & telephoto focal coverage',
           color: const Color(0xFFF43F5E),
         ),
       if (gate.isEnabled('sun_terrain_calculator'))
@@ -113,7 +113,7 @@ class _FieldKitViewState extends State<FieldKitView> {
           id: 'sun_terrain',
           icon: '🏔️',
           title: l10n?.sunTerrainCalcTitle ?? 'Sun & Terrain Elevation',
-          subtitle: 'Ridgeline obstruction & effective light timing',
+          subtitle: l10n?.toolSunTerrainSubtitle ?? 'Sun clearing angle over hills & terrain topography',
           color: const Color(0xFFEAB308),
         ),
       if (gate.isEnabled('distance_bearing_calculator'))
@@ -121,7 +121,7 @@ class _FieldKitViewState extends State<FieldKitView> {
           id: 'distance_bearing',
           icon: '🧭',
           title: l10n?.distanceBearingCalcTitle ?? 'Distance & Bearing',
-          subtitle: 'Great circle navigation distance & compass bearing',
+          subtitle: l10n?.toolDistanceBearingSubtitle ?? 'Geodesic line of sight & compass heading to landmarks',
           color: const Color(0xFF06B6D4),
         ),
     ];

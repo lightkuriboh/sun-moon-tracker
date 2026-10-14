@@ -64,5 +64,63 @@
   "distanceBearingCalcTitle": "Distance & Bearing",
   "calculateBtn": "Calculate",
   "resultsTitle": "Results",
-  "pressBackAgainToExit": "Press back again to exit"
+  "pressBackAgainToExit": "Press back again to exit",
+  "compassSensorCalibration": "Compass Sensor Calibration",
+  "wavePhoneFigure8": "Wave phone in a Figure-8 (∞) pattern",
+  "figure8Instruction": "Hold your phone firmly and smoothly wave it through the air in an infinity (∞) shape for 5-10 seconds while rotating your wrist.",
+  "figure8Note": "💡 Camera autofocus magnets and metal/magnetic cases can temporarily distort the Android magnetometer. Figure-8 movement allows Android to reset its sensor calibration matrix.",
+  "sensorStatus": "Sensor Status: {status}",
+  "@sensorStatus": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
+  "accHigh": "High Accuracy (Calibrated)",
+  "accMedium": "Medium Accuracy",
+  "accLow": "Low Accuracy (Needs calibration)",
+  "accUnreliable": "Unreliable (Wave phone in figure-8)",
+  "calibDoneBtn": "Done",
+  "compassHeadingTrim": "Compass Heading Trim",
+  "currentOffset": "Current Offset: {offset}°",
+  "@currentOffset": {
+    "placeholders": {
+      "offset": {
+        "type": "String"
+      }
+    }
+  },
+  "alignToSunAngle": "Align Current Heading to Sun ({azimuth}°)",
+  "@alignToSunAngle": {
+    "placeholders": {
+      "azimuth": {
+        "type": "String"
+      }
+    }
+  },
+  "resetBtn": "Reset",
+  "uncalibratedWave": "Compass Uncalibrated • Tap to Wave ∞",
+  "toolFovSubtitle": "Field of view across focal lengths & sensor sizes",
+  "toolFocusStackSubtitle": "Depth of field, hyperfocal, & step distribution",
+  "toolNightExposureSubtitle": "500 Rule & NPF Rule to avoid star trailing",
+  "toolNdFilterSubtitle": "Shutter speed adjustment & bulb exposure timer",
+  "toolMoonSizeSubtitle": "Apparent sensor disk diameter & telephoto focal coverage",
+  "toolSunTerrainSubtitle": "Sun clearing angle over hills & terrain topography",
+  "toolDistanceBearingSubtitle": "Geodesic line of sight & compass heading to landmarks",
+  "meteorRadarTitle": "☄️ Annual Meteor Showers Status",
+  "meteorRadarSubtitle": "IMO Meteor Radar",
+  "cometsTitle": "💫 Observable & Periodic Comets",
+  "cometsSubtitle": "Ephemeris, Perihelion & Magnitude",
+  "stellarsTitle": "✨ Bright Stars & Constellations",
+  "stellarsSubtitle": "Photographic & Navigational Asterisms",
+  "peakTonight": "🔥 PEAK TONIGHT",
+  "active": "✨ ACTIVE",
+  "inactive": "Inactive",
+  "aboveHorizon": "Above Horizon",
+  "belowHorizon": "Below Horizon",
+  "peakZhr": "Peak ZHR",
+  "radiant": "Radiant",
+  "todayBtn": "Today",
+  "filterBarTitle": "Filter:"
 }

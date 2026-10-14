@@ -188,4 +188,130 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pressBackAgainToExit => 'Press back again to exit';
+
+  @override
+  String get compassSensorCalibration => 'Compass Sensor Calibration';
+
+  @override
+  String get wavePhoneFigure8 => 'Wave phone in a Figure-8 (∞) pattern';
+
+  @override
+  String get figure8Instruction =>
+      'Hold your phone firmly and smoothly wave it through the air in an infinity (∞) shape for 5-10 seconds while rotating your wrist.';
+
+  @override
+  String get figure8Note =>
+      '💡 Camera autofocus magnets and metal/magnetic cases can temporarily distort the Android magnetometer. Figure-8 movement allows Android to reset its sensor calibration matrix.';
+
+  @override
+  String sensorStatus(String status) {
+    return 'Sensor Status: $status';
+  }
+
+  @override
+  String get accHigh => 'High Accuracy (Calibrated)';
+
+  @override
+  String get accMedium => 'Medium Accuracy';
+
+  @override
+  String get accLow => 'Low Accuracy (Needs calibration)';
+
+  @override
+  String get accUnreliable => 'Unreliable (Wave phone in figure-8)';
+
+  @override
+  String get calibDoneBtn => 'Done';
+
+  @override
+  String get compassHeadingTrim => 'Compass Heading Trim';
+
+  @override
+  String currentOffset(String offset) {
+    return 'Current Offset: $offset°';
+  }
+
+  @override
+  String alignToSunAngle(String azimuth) {
+    return 'Align Current Heading to Sun ($azimuth°)';
+  }
+
+  @override
+  String get resetBtn => 'Reset';
+
+  @override
+  String get uncalibratedWave => 'Compass Uncalibrated • Tap to Wave ∞';
+
+  @override
+  String get toolFovSubtitle =>
+      'Field of view across focal lengths & sensor sizes';
+
+  @override
+  String get toolFocusStackSubtitle =>
+      'Depth of field, hyperfocal, & step distribution';
+
+  @override
+  String get toolNightExposureSubtitle =>
+      '500 Rule & NPF Rule to avoid star trailing';
+
+  @override
+  String get toolNdFilterSubtitle =>
+      'Shutter speed adjustment & bulb exposure timer';
+
+  @override
+  String get toolMoonSizeSubtitle =>
+      'Apparent sensor disk diameter & telephoto focal coverage';
+
+  @override
+  String get toolSunTerrainSubtitle =>
+      'Sun clearing angle over hills & terrain topography';
+
+  @override
+  String get toolDistanceBearingSubtitle =>
+      'Geodesic line of sight & compass heading to landmarks';
+
+  @override
+  String get meteorRadarTitle => '☄️ Annual Meteor Showers Status';
+
+  @override
+  String get meteorRadarSubtitle => 'IMO Meteor Radar';
+
+  @override
+  String get cometsTitle => '💫 Observable & Periodic Comets';
+
+  @override
+  String get cometsSubtitle => 'Ephemeris, Perihelion & Magnitude';
+
+  @override
+  String get stellarsTitle => '✨ Bright Stars & Constellations';
+
+  @override
+  String get stellarsSubtitle => 'Photographic & Navigational Asterisms';
+
+  @override
+  String get peakTonight => '🔥 PEAK TONIGHT';
+
+  @override
+  String get active => '✨ ACTIVE';
+
+  @override
+  String get inactive => 'Inactive';
+
+  @override
+  String get aboveHorizon => 'Above Horizon';
+
+  @override
+  String get belowHorizon => 'Below Horizon';
+
+  @override
+  String get peakZhr => 'Peak ZHR';
+
+  @override
+  String get radiant => 'Radiant';
+
+  @override
+  String get todayBtn => 'Today';
+
+  @override
+  String get filterBarTitle => 'Filter:';
 }

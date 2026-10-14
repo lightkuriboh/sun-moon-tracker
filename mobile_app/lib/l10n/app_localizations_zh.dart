@@ -184,6 +184,123 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pressBackAgainToExit => '再次点击返回键退出应用';
+
+  @override
+  String get compassSensorCalibration => '指南针传感器校准';
+
+  @override
+  String get wavePhoneFigure8 => '以 8 字形（∞）旋转挥动手机';
+
+  @override
+  String get figure8Instruction => '握紧手机并在空中平稳绘制无限符号（∞）5至10秒，同时在三维空间中转动手腕。';
+
+  @override
+  String get figure8Note => '💡 相机自动对焦电磁铁与金属手机壳会暂时干扰磁力计。流畅的三维旋转可重置校准球体。';
+
+  @override
+  String sensorStatus(String status) {
+    return '传感器状态: $status';
+  }
+
+  @override
+  String get accHigh => '高精度（已校准）';
+
+  @override
+  String get accMedium => '中等精度';
+
+  @override
+  String get accLow => '低精度（需要校准）';
+
+  @override
+  String get accUnreliable => '未校准（请挥动手机画 8 字）';
+
+  @override
+  String get calibDoneBtn => '完成';
+
+  @override
+  String get compassHeadingTrim => '指南针航向微调';
+
+  @override
+  String currentOffset(String offset) {
+    return '当前偏移: $offset°';
+  }
+
+  @override
+  String alignToSunAngle(String azimuth) {
+    return '对齐当前航向至太阳 ($azimuth°)';
+  }
+
+  @override
+  String get resetBtn => '重置';
+
+  @override
+  String get uncalibratedWave => '指南针未校准 • 点击挥动 ∞';
+
+  @override
+  String get toolFovSubtitle => '各种焦距与传感器尺寸的视场角范围';
+
+  @override
+  String get toolFocusStackSubtitle => '景深、超焦距与焦点层叠步长分布';
+
+  @override
+  String get toolNightExposureSubtitle => '避免星空拖尾的 500 法则与 NPF 精确法则';
+
+  @override
+  String get toolNdFilterSubtitle => '长曝光快门速度折算与 B 门计时';
+
+  @override
+  String get toolMoonSizeSubtitle => '感光元件成像直径与长焦画幅覆盖率';
+
+  @override
+  String get toolSunTerrainSubtitle => '山峰与地形遮挡太阳的最小仰角';
+
+  @override
+  String get toolDistanceBearingSubtitle => '地标视线测地距离与罗盘方位角';
+
+  @override
+  String get meteorRadarTitle => '☄️ 年度主要流星雨状态';
+
+  @override
+  String get meteorRadarSubtitle => 'IMO 流星雷达';
+
+  @override
+  String get cometsTitle => '💫 可观测与周期彗星';
+
+  @override
+  String get cometsSubtitle => '历表、近日点与星等';
+
+  @override
+  String get stellarsTitle => '✨ 亮星与星座';
+
+  @override
+  String get stellarsSubtitle => '摄影与导航星象';
+
+  @override
+  String get peakTonight => '🔥 今晚极大期';
+
+  @override
+  String get active => '✨ 活动中';
+
+  @override
+  String get inactive => '非活跃';
+
+  @override
+  String get aboveHorizon => '地平线以上';
+
+  @override
+  String get belowHorizon => '地平线以下';
+
+  @override
+  String get peakZhr => '极大期 ZHR';
+
+  @override
+  String get radiant => '辐射点';
+
+  @override
+  String get todayBtn => '今天';
+
+  @override
+  String get filterBarTitle => '过滤:';
 }
 
 /// The translations for Chinese, as used in China (`zh_CN`).
@@ -365,6 +482,123 @@ class AppLocalizationsZhCn extends AppLocalizationsZh {
 
   @override
   String get pressBackAgainToExit => '再次点击返回键退出应用';
+
+  @override
+  String get compassSensorCalibration => '指南针传感器校准';
+
+  @override
+  String get wavePhoneFigure8 => '以 8 字形（∞）旋转挥动手机';
+
+  @override
+  String get figure8Instruction => '握紧手机并在空中平稳绘制无限符号（∞）5至10秒，同时在三维空间中转动手腕。';
+
+  @override
+  String get figure8Note => '💡 相机自动对焦电磁铁与金属手机壳会暂时干扰磁力计。流畅的三维旋转可重置校准球体。';
+
+  @override
+  String sensorStatus(String status) {
+    return '传感器状态: $status';
+  }
+
+  @override
+  String get accHigh => '高精度（已校准）';
+
+  @override
+  String get accMedium => '中等精度';
+
+  @override
+  String get accLow => '低精度（需要校准）';
+
+  @override
+  String get accUnreliable => '未校准（请挥动手机画 8 字）';
+
+  @override
+  String get calibDoneBtn => '完成';
+
+  @override
+  String get compassHeadingTrim => '指南针航向微调';
+
+  @override
+  String currentOffset(String offset) {
+    return '当前偏移: $offset°';
+  }
+
+  @override
+  String alignToSunAngle(String azimuth) {
+    return '对齐当前航向至太阳 ($azimuth°)';
+  }
+
+  @override
+  String get resetBtn => '重置';
+
+  @override
+  String get uncalibratedWave => '指南针未校准 • 点击挥动 ∞';
+
+  @override
+  String get toolFovSubtitle => '各种焦距与传感器尺寸的视场角范围';
+
+  @override
+  String get toolFocusStackSubtitle => '景深、超焦距与焦点层叠步长分布';
+
+  @override
+  String get toolNightExposureSubtitle => '避免星空拖尾的 500 法则与 NPF 精确法则';
+
+  @override
+  String get toolNdFilterSubtitle => '长曝光快门速度折算与 B 门计时';
+
+  @override
+  String get toolMoonSizeSubtitle => '感光元件成像直径与长焦画幅覆盖率';
+
+  @override
+  String get toolSunTerrainSubtitle => '山峰与地形遮挡太阳的最小仰角';
+
+  @override
+  String get toolDistanceBearingSubtitle => '地标视线测地距离与罗盘方位角';
+
+  @override
+  String get meteorRadarTitle => '☄️ 年度主要流星雨状态';
+
+  @override
+  String get meteorRadarSubtitle => 'IMO 流星雷达';
+
+  @override
+  String get cometsTitle => '💫 可观测与周期彗星';
+
+  @override
+  String get cometsSubtitle => '历表、近日点与星等';
+
+  @override
+  String get stellarsTitle => '✨ 亮星与星座';
+
+  @override
+  String get stellarsSubtitle => '摄影与导航星象';
+
+  @override
+  String get peakTonight => '🔥 今晚极大期';
+
+  @override
+  String get active => '✨ 活动中';
+
+  @override
+  String get inactive => '非活跃';
+
+  @override
+  String get aboveHorizon => '地平线以上';
+
+  @override
+  String get belowHorizon => '地平线以下';
+
+  @override
+  String get peakZhr => '极大期 ZHR';
+
+  @override
+  String get radiant => '辐射点';
+
+  @override
+  String get todayBtn => '今天';
+
+  @override
+  String get filterBarTitle => '过滤:';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -546,4 +780,121 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get pressBackAgainToExit => '再次點擊返回鍵結束應用程式';
+
+  @override
+  String get compassSensorCalibration => '指南針感測器校準';
+
+  @override
+  String get wavePhoneFigure8 => '以 8 字形（∞）旋轉揮動手機';
+
+  @override
+  String get figure8Instruction => '握緊手機並在空中平穩繪製無限符號（∞）5至10秒，同時在三維空間中轉動手腕。';
+
+  @override
+  String get figure8Note => '💡 相機自動對焦電磁鐵與金屬手機殼會暫時干擾磁力計。流暢的三維旋轉可重設校準球體。';
+
+  @override
+  String sensorStatus(String status) {
+    return '感測器狀態: $status';
+  }
+
+  @override
+  String get accHigh => '高精度（已校準）';
+
+  @override
+  String get accMedium => '中等精度';
+
+  @override
+  String get accLow => '低精度（需要校準）';
+
+  @override
+  String get accUnreliable => '未校準（請揮動手機畫 8 字）';
+
+  @override
+  String get calibDoneBtn => '完成';
+
+  @override
+  String get compassHeadingTrim => '指南針航向微調';
+
+  @override
+  String currentOffset(String offset) {
+    return '目前偏移: $offset°';
+  }
+
+  @override
+  String alignToSunAngle(String azimuth) {
+    return '對齊目前航向至太陽 ($azimuth°)';
+  }
+
+  @override
+  String get resetBtn => '重設';
+
+  @override
+  String get uncalibratedWave => '指南針未校準 • 點擊揮動 ∞';
+
+  @override
+  String get toolFovSubtitle => '各種焦距與感光元件尺寸的視角範圍';
+
+  @override
+  String get toolFocusStackSubtitle => '景深、超焦距與焦點疊加步長分佈';
+
+  @override
+  String get toolNightExposureSubtitle => '避免星空拖尾的 500 法則與 NPF 精確法則';
+
+  @override
+  String get toolNdFilterSubtitle => '長曝光快門速度折算與 B 門計時';
+
+  @override
+  String get toolMoonSizeSubtitle => '感光元件成像直徑與長焦畫幅覆蓋率';
+
+  @override
+  String get toolSunTerrainSubtitle => '山峰與地形遮擋太陽的最小仰角';
+
+  @override
+  String get toolDistanceBearingSubtitle => '地標視線測地距離與羅盤方位角';
+
+  @override
+  String get meteorRadarTitle => '☄️ 年度主要流星雨狀態';
+
+  @override
+  String get meteorRadarSubtitle => 'IMO 流星雷達';
+
+  @override
+  String get cometsTitle => '💫 可觀測與週期彗星';
+
+  @override
+  String get cometsSubtitle => '曆表、近日點與星等';
+
+  @override
+  String get stellarsTitle => '✨ 亮星與星座';
+
+  @override
+  String get stellarsSubtitle => '攝影與導航星象';
+
+  @override
+  String get peakTonight => '🔥 今晚極大期';
+
+  @override
+  String get active => '✨ 活動中';
+
+  @override
+  String get inactive => '非活躍';
+
+  @override
+  String get aboveHorizon => '地平線以上';
+
+  @override
+  String get belowHorizon => '地平線以下';
+
+  @override
+  String get peakZhr => '極大期 ZHR';
+
+  @override
+  String get radiant => '輻射點';
+
+  @override
+  String get todayBtn => '今天';
+
+  @override
+  String get filterBarTitle => '過濾:';
 }

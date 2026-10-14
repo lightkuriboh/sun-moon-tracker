@@ -188,4 +188,129 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pressBackAgainToExit => 'Nhấn quay lại lần nữa để thoát';
+
+  @override
+  String get compassSensorCalibration => 'Hiệu chuẩn cảm biến la bàn';
+
+  @override
+  String get wavePhoneFigure8 => 'Vẫy điện thoại theo quỹ đạo số 8 (∞)';
+
+  @override
+  String get figure8Instruction =>
+      'Cầm chắc điện thoại và vẫy nhịp nhàng trong không gian hình vô cực (∞) từ 5-10 giây đồng thời xoay cổ tay.';
+
+  @override
+  String get figure8Note =>
+      '💡 Nam châm lấy nét tự động của camera và ốp lưng kim loại có thể làm lệch từ kế. Chuyển động xoay 3D giúp thiết bị thiết lập lại ma trận hiệu chuẩn.';
+
+  @override
+  String sensorStatus(String status) {
+    return 'Trạng thái cảm biến: $status';
+  }
+
+  @override
+  String get accHigh => 'Độ chính xác cao (Đã hiệu chuẩn)';
+
+  @override
+  String get accMedium => 'Độ chính xác trung bình';
+
+  @override
+  String get accLow => 'Độ chính xác thấp (Cần hiệu chuẩn)';
+
+  @override
+  String get accUnreliable => 'Chưa chuẩn xác (Vẫy điện thoại hình số 8)';
+
+  @override
+  String get calibDoneBtn => 'Xong';
+
+  @override
+  String get compassHeadingTrim => 'Tinh chỉnh hướng la bàn';
+
+  @override
+  String currentOffset(String offset) {
+    return 'Độ lệch hiện tại: $offset°';
+  }
+
+  @override
+  String alignToSunAngle(String azimuth) {
+    return 'Căn hướng hiện tại theo Mặt trời ($azimuth°)';
+  }
+
+  @override
+  String get resetBtn => 'Đặt lại';
+
+  @override
+  String get uncalibratedWave => 'La bàn chưa chuẩn • Chạm để vẫy ∞';
+
+  @override
+  String get toolFovSubtitle => 'Góc nhìn theo các tiêu cự và kích cỡ cảm biến';
+
+  @override
+  String get toolFocusStackSubtitle =>
+      'Độ sâu trường ảnh, khoảng nét vô cực và phân bố bước chụp';
+
+  @override
+  String get toolNightExposureSubtitle =>
+      'Quy tắc 500 & NPF để sao không bị vệt mờ';
+
+  @override
+  String get toolNdFilterSubtitle =>
+      'Bù trừ tốc độ chụp và hẹn giờ phơi sáng Bulb';
+
+  @override
+  String get toolMoonSizeSubtitle =>
+      'Đường kính đĩa trên cảm biến và độ phủ khung hình tele';
+
+  @override
+  String get toolSunTerrainSubtitle =>
+      'Góc vượt đồi núi và địa hình che khuất Mặt trời';
+
+  @override
+  String get toolDistanceBearingSubtitle =>
+      'Đường ngắm trắc địa và hướng la bàn đến mục tiêu';
+
+  @override
+  String get meteorRadarTitle => '☄️ Tình trạng các trận mưa sao băng';
+
+  @override
+  String get meteorRadarSubtitle => 'Radar sao băng IMO';
+
+  @override
+  String get cometsTitle => '💫 Sao chổi quan sát được & Định kỳ';
+
+  @override
+  String get cometsSubtitle => 'Thiên văn lịch, Cận nhật điểm & Cấp sao';
+
+  @override
+  String get stellarsTitle => '✨ Sao sáng & Chòm sao nổi bật';
+
+  @override
+  String get stellarsSubtitle => 'Các nhóm sao chụp ảnh & điều hướng';
+
+  @override
+  String get peakTonight => '🔥 ĐỈNH ĐIỂM ĐÊM NAY';
+
+  @override
+  String get active => '✨ ĐANG HOẠT ĐỘNG';
+
+  @override
+  String get inactive => 'Chưa hoạt động';
+
+  @override
+  String get aboveHorizon => 'Trên đường chân trời';
+
+  @override
+  String get belowHorizon => 'Dưới đường chân trời';
+
+  @override
+  String get peakZhr => 'Tần suất cực đại ZHR';
+
+  @override
+  String get radiant => 'Tâm phát xạ';
+
+  @override
+  String get todayBtn => 'Hôm nay';
+
+  @override
+  String get filterBarTitle => 'Lọc:';
 }

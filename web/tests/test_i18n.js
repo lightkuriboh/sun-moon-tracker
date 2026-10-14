@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { I18n } from '../js/ui/i18n.js';
+import { isAndroidPlatform } from '../js/ui/app.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +45,11 @@ function testJsonLocalesIntegrity() {
     console.log("[TEST 3] 5 Languages JSON Locale Completeness...");
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     const locales = ['en', 'zh-TW', 'zh-CN', 'vi', 'ja'];
-    const requiredKeys = ['appTitle', 'navArSky', 'navEphemeris', 'nav3dCompass', 'navFieldKit', 'fieldKitTitle'];
+    const requiredKeys = [
+        'appTitle', 'navArSky', 'navEphemeris', 'nav3dCompass', 'navFieldKit', 'fieldKitTitle',
+        'arOptionsTitle', 'compassSensorCalibration', 'figure8Instruction', 'sensorSize',
+        'focalLength', 'meteorRadarTitle', 'cometsTitle', 'stellarsTitle', 'aboveHorizon', 'belowHorizon'
+    ];
 
     for (const loc of locales) {
         const filePath = path.join(__dirname, '..', 'i18n', `${loc}.json`);
@@ -147,10 +152,23 @@ function testDOMTranslations() {
     console.log("  ✓ DOM Translation Injection PASSED!");
 }
 
+function testPlatformDetection() {
+    console.log("[TEST 6] Platform Detection (Android vs iOS/Desktop)...");
+    assert.strictEqual(isAndroidPlatform("Mozilla/5.0 (Linux; U; Android 14; en-us) AppleWebKit/537.36"), true);
+    assert.strictEqual(isAndroidPlatform("Mozilla/5.0 (Linux; Android 13; SM-G981B) AppleWebKit/537.36"), true);
+    assert.strictEqual(isAndroidPlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"), false);
+    assert.strictEqual(isAndroidPlatform("Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15"), false);
+    assert.strictEqual(isAndroidPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"), false);
+    assert.strictEqual(isAndroidPlatform("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), false);
+    assert.strictEqual(isAndroidPlatform(""), false);
+    console.log("  ✓ Platform detection PASSED!");
+}
+
 testLocaleResolution();
 testTranslationsAndParamInterpolation();
 testJsonLocalesIntegrity();
 await testInitAndSetLocale();
 testDOMTranslations();
+testPlatformDetection();
 
 console.log("\nAll i18n unit tests completed successfully!\n");

@@ -251,6 +251,44 @@ void main() {
         expect(l.distanceBearingCalcTitle.isNotEmpty, isTrue);
         expect(l.calculateBtn.isNotEmpty, isTrue);
         expect(l.resultsTitle.isNotEmpty, isTrue);
+        expect(l.pressBackAgainToExit.isNotEmpty, isTrue);
+        expect(l.compassSensorCalibration.isNotEmpty, isTrue);
+        expect(l.wavePhoneFigure8.isNotEmpty, isTrue);
+        expect(l.figure8Instruction.isNotEmpty, isTrue);
+        expect(l.figure8Note.isNotEmpty, isTrue);
+        expect(l.sensorStatus('OK').isNotEmpty, isTrue);
+        expect(l.accHigh.isNotEmpty, isTrue);
+        expect(l.accMedium.isNotEmpty, isTrue);
+        expect(l.accLow.isNotEmpty, isTrue);
+        expect(l.accUnreliable.isNotEmpty, isTrue);
+        expect(l.calibDoneBtn.isNotEmpty, isTrue);
+        expect(l.compassHeadingTrim.isNotEmpty, isTrue);
+        expect(l.currentOffset('1.5').isNotEmpty, isTrue);
+        expect(l.alignToSunAngle('180').isNotEmpty, isTrue);
+        expect(l.resetBtn.isNotEmpty, isTrue);
+        expect(l.uncalibratedWave.isNotEmpty, isTrue);
+        expect(l.toolFovSubtitle.isNotEmpty, isTrue);
+        expect(l.toolFocusStackSubtitle.isNotEmpty, isTrue);
+        expect(l.toolNightExposureSubtitle.isNotEmpty, isTrue);
+        expect(l.toolNdFilterSubtitle.isNotEmpty, isTrue);
+        expect(l.toolMoonSizeSubtitle.isNotEmpty, isTrue);
+        expect(l.toolSunTerrainSubtitle.isNotEmpty, isTrue);
+        expect(l.toolDistanceBearingSubtitle.isNotEmpty, isTrue);
+        expect(l.meteorRadarTitle.isNotEmpty, isTrue);
+        expect(l.meteorRadarSubtitle.isNotEmpty, isTrue);
+        expect(l.cometsTitle.isNotEmpty, isTrue);
+        expect(l.cometsSubtitle.isNotEmpty, isTrue);
+        expect(l.stellarsTitle.isNotEmpty, isTrue);
+        expect(l.stellarsSubtitle.isNotEmpty, isTrue);
+        expect(l.peakTonight.isNotEmpty, isTrue);
+        expect(l.active.isNotEmpty, isTrue);
+        expect(l.inactive.isNotEmpty, isTrue);
+        expect(l.aboveHorizon.isNotEmpty, isTrue);
+        expect(l.belowHorizon.isNotEmpty, isTrue);
+        expect(l.peakZhr.isNotEmpty, isTrue);
+        expect(l.radiant.isNotEmpty, isTrue);
+        expect(l.todayBtn.isNotEmpty, isTrue);
+        expect(l.filterBarTitle.isNotEmpty, isTrue);
       }
 
       final localesToTest = [

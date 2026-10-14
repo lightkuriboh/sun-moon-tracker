@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/ephemeris_models.dart';
 import '../services/sensor_service.dart';
+import '../l10n/app_localizations.dart';
 
 /// 3D Celestial Compass View.
 /// Displays an interactive 3D celestial sphere containing an inner horizontal compass disc.
@@ -102,6 +103,7 @@ class _Compass3DViewState extends State<Compass3DView> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final isFlat = _pitch < 2.0;
 
     return Center(
@@ -168,9 +170,10 @@ class _Compass3DViewState extends State<Compass3DView> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            isUnreliable
-                                ? "Compass Uncalibrated • Tap to Wave ∞"
-                                : "Low Compass Accuracy • Tap to Wave ∞",
+                            l10n?.uncalibratedWave ??
+                                (isUnreliable
+                                    ? "Compass Uncalibrated • Tap to Wave ∞"
+                                    : "Low Compass Accuracy • Tap to Wave ∞"),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 11,
@@ -445,6 +448,7 @@ class _Compass3DViewState extends State<Compass3DView> {
   }
 
   void _showCalibrationModal(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -463,9 +467,9 @@ class _Compass3DViewState extends State<Compass3DView> {
                 children: [
                   const Icon(Icons.explore, color: Color(0xFF38BDF8), size: 24),
                   const SizedBox(width: 10),
-                  const Text(
-                    "Compass Sensor Calibration",
-                    style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                  Text(
+                    l10n?.compassSensorCalibration ?? "Compass Sensor Calibration",
+                    style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
                   ),
                   const Spacer(),
                   IconButton(
@@ -486,20 +490,20 @@ class _Compass3DViewState extends State<Compass3DView> {
                   children: [
                     const Icon(Icons.all_inclusive, color: Color(0xFFFFB703), size: 48),
                     const SizedBox(height: 12),
-                    const Text(
-                      "Wave phone in a Figure-8 (∞) pattern",
-                      style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                    Text(
+                      l10n?.wavePhoneFigure8 ?? "Wave phone in a Figure-8 (∞) pattern",
+                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 8),
-                    const Text(
-                      "Hold your phone firmly and smoothly wave it through the air in an infinity (∞) shape for 5-10 seconds while rotating your wrist.",
+                    Text(
+                      l10n?.figure8Instruction ?? "Hold your phone firmly and smoothly wave it through the air in an infinity (∞) shape for 5-10 seconds while rotating your wrist.",
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                      style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
                     ),
                     const SizedBox(height: 12),
-                    const Text(
-                      "💡 Camera autofocus magnets and metal/magnetic cases can temporarily distort the Android magnetometer. Figure-8 movement allows Android to reset its sensor calibration matrix.",
-                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontStyle: FontStyle.italic),
+                    Text(
+                      l10n?.figure8Note ?? "💡 Camera autofocus magnets and metal/magnetic cases can temporarily distort the Android magnetometer. Figure-8 movement allows Android to reset its sensor calibration matrix.",
+                      style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontStyle: FontStyle.italic),
                     ),
                   ],
                 ),
@@ -509,16 +513,16 @@ class _Compass3DViewState extends State<Compass3DView> {
                 valueListenable: SensorService().compassAccuracy,
                 builder: (context, acc, _) {
                   Color c = Colors.green;
-                  String label = "High Accuracy (Calibrated)";
+                  String label = l10n?.accHigh ?? "High Accuracy (Calibrated)";
                   if (acc == CompassAccuracy.unreliable) {
                     c = Colors.redAccent;
-                    label = "Unreliable (Wave phone in figure-8)";
+                    label = l10n?.accUnreliable ?? "Unreliable (Wave phone in figure-8)";
                   } else if (acc == CompassAccuracy.low) {
                     c = Colors.orangeAccent;
-                    label = "Low Accuracy (Needs calibration)";
+                    label = l10n?.accLow ?? "Low Accuracy (Needs calibration)";
                   } else if (acc == CompassAccuracy.medium) {
                     c = Colors.amber;
-                    label = "Medium Accuracy";
+                    label = l10n?.accMedium ?? "Medium Accuracy";
                   }
                   return Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -526,7 +530,10 @@ class _Compass3DViewState extends State<Compass3DView> {
                       Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
                       const SizedBox(width: 8),
                       Flexible(
-                        child: Text("Sensor Status: $label", style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+                        child: Text(
+                          l10n != null ? l10n.sensorStatus(label) : "Sensor Status: $label",
+                          style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
                       ),
                     ],
                   );
@@ -543,7 +550,7 @@ class _Compass3DViewState extends State<Compass3DView> {
                     padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
                   onPressed: () => Navigator.pop(ctx),
-                  child: const Text("Done", style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: Text(l10n?.calibDoneBtn ?? "Done", style: const TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
             ],
@@ -555,6 +562,7 @@ class _Compass3DViewState extends State<Compass3DView> {
 }
 
   void _showTrimSheet(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final sensor = SensorService();
     showModalBottomSheet(
       context: context,
@@ -574,9 +582,9 @@ class _Compass3DViewState extends State<Compass3DView> {
                     children: [
                       const Icon(Icons.tune, color: Color(0xFF38BDF8), size: 22),
                       const SizedBox(width: 10),
-                      const Text(
-                        "Compass Heading Trim",
-                        style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                      Text(
+                        l10n?.compassHeadingTrim ?? "Compass Heading Trim",
+                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
                       ),
                       const Spacer(),
                       IconButton(
@@ -589,8 +597,9 @@ class _Compass3DViewState extends State<Compass3DView> {
                   ValueListenableBuilder<double>(
                     valueListenable: sensor.calibrationOffset,
                     builder: (context, offset, _) {
+                      final offsetStr = "${offset > 0 ? "+" : ""}${offset.toStringAsFixed(1)}";
                       return Text(
-                        "Current Offset: ${offset > 0 ? "+" : ""}${offset.toStringAsFixed(1)}°",
+                        l10n != null ? l10n.currentOffset(offsetStr) : "Current Offset: $offsetStr°",
                         style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16, fontWeight: FontWeight.bold),
                       );
                     },
@@ -607,7 +616,11 @@ class _Compass3DViewState extends State<Compass3DView> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
                       icon: const Icon(Icons.wb_sunny, size: 18),
-                      label: Text("Align Current Heading to Sun (${widget.sunPosition.azimuth.toStringAsFixed(0)}°)"),
+                      label: Text(
+                        l10n != null
+                            ? l10n.alignToSunAngle(widget.sunPosition.azimuth.toStringAsFixed(0))
+                            : "Align Current Heading to Sun (${widget.sunPosition.azimuth.toStringAsFixed(0)}°)",
+                      ),
                       onPressed: () {
                         sensor.alignToKnownAzimuth(widget.sunPosition.azimuth);
                         setModalState(() {});
@@ -629,7 +642,7 @@ class _Compass3DViewState extends State<Compass3DView> {
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         ),
                         onPressed: () { sensor.resetCalibration(); setModalState(() {}); },
-                        child: const Text("Reset", style: TextStyle(color: Colors.white, fontSize: 12)),
+                        child: Text(l10n?.resetBtn ?? "Reset", style: const TextStyle(color: Colors.white, fontSize: 12)),
                       ),
                     ],
                   ),

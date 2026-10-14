@@ -10,6 +10,7 @@ import '../models/meteor_shower.dart';
 import '../services/sensor_service.dart';
 import '../services/sky_sphere_service.dart';
 import 'compass_3d_view.dart';
+import '../l10n/app_localizations.dart';
 
 class CameraOrientation {
   final double heading;
@@ -464,7 +465,9 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    isUnreliable ? "Uncalibrated • Wave ∞" : "Low Accuracy • Wave ∞",
+                    isUnreliable
+                        ? (AppLocalizations.of(context)?.uncalibratedWave ?? "Uncalibrated • Wave ∞")
+                        : (AppLocalizations.of(context)?.uncalibratedWave ?? "Low Accuracy • Wave ∞"),
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 11,
@@ -481,6 +484,7 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
   }
 
   Widget _buildTrimControls() {
+    final l10n = AppLocalizations.of(context);
     final sensor = SensorService();
     return Positioned(
       top: 16,
@@ -591,7 +595,9 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                           const Icon(Icons.wb_sunny, color: Color(0xFFFFB703), size: 14),
                           const SizedBox(width: 6),
                           Text(
-                            "🎯 Align to Sun (${widget.sunPosition.azimuth.toStringAsFixed(0)}°)",
+                            l10n != null
+                                ? l10n.alignToSunAngle(widget.sunPosition.azimuth.toStringAsFixed(0))
+                                : "🎯 Align to Sun (${widget.sunPosition.azimuth.toStringAsFixed(0)}°)",
                             style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                           ),
                         ],
@@ -652,6 +658,7 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
   }
 
   void _showCalibrationModal(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -670,9 +677,9 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                   children: [
                     const Icon(Icons.explore, color: Color(0xFF38BDF8), size: 24),
                     const SizedBox(width: 10),
-                    const Text(
-                      "Compass Sensor Calibration",
-                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                    Text(
+                      l10n?.compassSensorCalibration ?? "Compass Sensor Calibration",
+                      style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
                     ),
                     const Spacer(),
                     IconButton(
@@ -693,20 +700,20 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                     children: [
                       const Icon(Icons.all_inclusive, color: Color(0xFFFFB703), size: 48),
                       const SizedBox(height: 12),
-                      const Text(
-                        "Wave phone in a Figure-8 (∞) pattern",
-                        style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                      Text(
+                        l10n?.wavePhoneFigure8 ?? "Wave phone in a Figure-8 (∞) pattern",
+                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        "Hold your phone firmly and smoothly wave it through the air in an infinity (∞) shape for 5-10 seconds while rotating your wrist.",
+                      Text(
+                        l10n?.figure8Instruction ?? "Hold your phone firmly and smoothly wave it through the air in an infinity (∞) shape for 5-10 seconds while rotating your wrist.",
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                        style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
                       ),
                       const SizedBox(height: 12),
-                      const Text(
-                        "💡 Camera autofocus magnets and metal/magnetic cases can temporarily distort the Android magnetometer. Figure-8 movement allows Android to reset its sensor calibration matrix.",
-                        style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontStyle: FontStyle.italic),
+                      Text(
+                        l10n?.figure8Note ?? "💡 Camera autofocus magnets and metal/magnetic cases can temporarily distort the Android magnetometer. Figure-8 movement allows Android to reset its sensor calibration matrix.",
+                        style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontStyle: FontStyle.italic),
                       ),
                     ],
                   ),
@@ -716,16 +723,16 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                   valueListenable: SensorService().compassAccuracy,
                   builder: (context, acc, _) {
                     Color c = Colors.green;
-                    String label = "High Accuracy (Calibrated)";
+                    String label = l10n?.accHigh ?? "High Accuracy (Calibrated)";
                     if (acc == CompassAccuracy.unreliable) {
                       c = Colors.redAccent;
-                      label = "Unreliable (Wave phone in figure-8)";
+                      label = l10n?.accUnreliable ?? "Unreliable (Wave phone in figure-8)";
                     } else if (acc == CompassAccuracy.low) {
                       c = Colors.orangeAccent;
-                      label = "Low Accuracy (Needs calibration)";
+                      label = l10n?.accLow ?? "Low Accuracy (Needs calibration)";
                     } else if (acc == CompassAccuracy.medium) {
                       c = Colors.amber;
-                      label = "Medium Accuracy";
+                      label = l10n?.accMedium ?? "Medium Accuracy";
                     }
                     return Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -733,7 +740,10 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                         Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
                         const SizedBox(width: 8),
                         Flexible(
-                          child: Text("Sensor Status: $label", style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+                          child: Text(
+                            l10n != null ? l10n.sensorStatus(label) : "Sensor Status: $label",
+                            style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
                         ),
                       ],
                     );
@@ -750,7 +760,7 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                     onPressed: () => Navigator.pop(ctx),
-                    child: const Text("Done", style: TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(l10n?.calibDoneBtn ?? "Done", style: const TextStyle(fontWeight: FontWeight.bold)),
                   ),
                 ),
               ],
