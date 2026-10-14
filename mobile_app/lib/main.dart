@@ -121,6 +121,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     super.initState();
     _currentTabIndex = widget.initialTabIndex ?? (defaultTargetPlatform == TargetPlatform.android ? 2 : 0);
     _recalculateEphemeris();
+    SensorService().ensurePermissions();
     // Celestial positions move ~0.25°/min; refresh live position markers every 30s
     _snapshotTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!mounted || !_isLiveTime) return;
@@ -821,6 +822,9 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
           setState(() {
             _currentTabIndex = idx;
           });
+          if (idx == 2) {
+            SensorService().ensurePermissions();
+          }
         },
         destinations: [
           NavigationDestination(

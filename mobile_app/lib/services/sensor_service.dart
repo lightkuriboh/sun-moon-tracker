@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_compass/flutter_compass.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:vector_math/vector_math_64.dart';
 
@@ -561,6 +562,37 @@ class SensorService {
   /// Toggle upside down mount status manually.
   void toggleUpsideDown() {
     setUpsideDown(!isUpsideDown.value);
+  }
+
+  /// Ensures platform permissions required for device orientation/compass
+  /// calculations are granted.
+  /// If newly acquired and sensors are active, cleanly restarts streams so Android
+  /// SensorManager and fused orientation provider register with full permissions.
+  Future<bool> ensurePermissions({
+    Future<LocationPermission> Function()? permissionChecker,
+    Future<LocationPermission> Function()? permissionRequester,
+  }) async {
+    if (_customCompassStream != null) return true;
+
+    try {
+      final check = permissionChecker ?? Geolocator.checkPermission;
+      final request = permissionRequester ?? Geolocator.requestPermission;
+
+      LocationPermission perm = await check();
+      if (perm == LocationPermission.denied) {
+        perm = await request();
+      }
+      if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
+        if (_listenerCount > 0) {
+          _stopStreams();
+          _startStreams();
+        }
+        return true;
+      }
+    } catch (e) {
+      debugPrint("Compass permission verification fallback: $e");
+    }
+    return false;
   }
 
   /// Start sensor subscriptions. Increment subscriber count.

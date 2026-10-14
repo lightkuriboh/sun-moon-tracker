@@ -287,6 +287,21 @@ function testTouchInteractionSimulation() {
     });
     assert.strictEqual(compass.isDragging, false);
 
+    // Test permission trigger on touch
+    let permRequested = false;
+    const mockFusion = {
+        requestPermission: () => { permRequested = true; return Promise.resolve(true); }
+    };
+    const fusionCanvas = new MockCanvas('compass-3d-canvas-fusion');
+    const compassWithFusion = new Compass3D(fusionCanvas, mockFusion);
+    fusionCanvas.dispatchEvent({
+        type: 'pointerdown',
+        clientX: 100,
+        clientY: 100,
+        pointerId: 2
+    });
+    assert.strictEqual(permRequested, true);
+
     console.log("  ✓ Touch Interaction Simulation PASSED!");
 }
 

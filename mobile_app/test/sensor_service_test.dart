@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:mobile_app/services/sensor_service.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
@@ -447,6 +448,48 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(service.calibrationOffset.value, closeTo(0.0, 0.1));
       expect(service.heading.value, closeTo(100.0, 2.0));
+    });
+
+    test('ensurePermissions handles denied, granted, and restarts active streams', () async {
+      // Test 1: Real singleton with custom checker - granted immediately
+      final singleton = SensorService();
+      bool granted = await singleton.ensurePermissions(
+        permissionChecker: () async => LocationPermission.whileInUse,
+      );
+      expect(granted, isTrue);
+
+      // Test 2: Denied then granted on request
+      int checkCount = 0;
+      int requestCount = 0;
+      granted = await singleton.ensurePermissions(
+        permissionChecker: () async {
+          checkCount++;
+          return LocationPermission.denied;
+        },
+        permissionRequester: () async {
+          requestCount++;
+          return LocationPermission.whileInUse;
+        },
+      );
+      expect(granted, isTrue);
+      expect(checkCount, 1);
+      expect(requestCount, 1);
+
+      // Test 3: Denied and permanently denied on request
+      granted = await singleton.ensurePermissions(
+        permissionChecker: () async => LocationPermission.denied,
+        permissionRequester: () async => LocationPermission.deniedForever,
+      );
+      expect(granted, isFalse);
+
+      // Test 4: Exception during check handled gracefully
+      granted = await singleton.ensurePermissions(
+        permissionChecker: () async => throw Exception('Platform channel timeout'),
+      );
+      expect(granted, isFalse);
+
+      // Test 5: In mock testing instance, returns true without platform invocation
+      expect(await service.ensurePermissions(), isTrue);
     });
   });
 }

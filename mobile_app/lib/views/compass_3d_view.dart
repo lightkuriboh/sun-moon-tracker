@@ -41,7 +41,7 @@ class Compass3DView extends StatefulWidget {
   State<Compass3DView> createState() => _Compass3DViewState();
 }
 
-class _Compass3DViewState extends State<Compass3DView> {
+class _Compass3DViewState extends State<Compass3DView> with WidgetsBindingObserver {
   // Filtered values (smoothed via low-pass EMA filter)
   double _heading = 0.0;
   double _pitch = 0.0;
@@ -55,12 +55,17 @@ class _Compass3DViewState extends State<Compass3DView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initSensors();
   }
 
   void _initSensors() {
     final sensorService = SensorService();
     sensorService.start();
+    _heading = sensorService.heading.value;
+    _pitch = sensorService.compass3dPitch.value;
+    _roll = sensorService.compass3dRoll.value;
+    sensorService.ensurePermissions();
     _sensorListener = () {
       if (_followSensors && !_isDragging && mounted) {
         setState(() {
@@ -76,7 +81,19 @@ class _Compass3DViewState extends State<Compass3DView> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _followSensors) {
+      final sensorService = SensorService();
+      _heading = sensorService.heading.value;
+      _pitch = sensorService.compass3dPitch.value;
+      _roll = sensorService.compass3dRoll.value;
+      sensorService.ensurePermissions();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_sensorListener != null) {
       final sensorService = SensorService();
       sensorService.heading.removeListener(_sensorListener!);
@@ -98,6 +115,13 @@ class _Compass3DViewState extends State<Compass3DView> {
   void _toggleSensorFollow() {
     setState(() {
       _followSensors = !_followSensors;
+      if (_followSensors) {
+        final sensorService = SensorService();
+        _heading = sensorService.heading.value;
+        _pitch = sensorService.compass3dPitch.value;
+        _roll = sensorService.compass3dRoll.value;
+        sensorService.ensurePermissions();
+      }
     });
   }
 
