@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,7 +21,12 @@ void main() {
       expect(find.text('3D Compass'), findsOneWidget);
       expect(find.text('Field Kit'), findsOneWidget);
 
-      // Initially ARCameraView is in the IndexedStack
+      // On Android (default test platform), defaults to 3D Compass tab (tab 2)
+      expect(find.byType(Compass3DView), findsOneWidget);
+
+      // Tap "AR Sky View" bottom nav destination
+      await tester.tap(find.text('AR Sky View'));
+      await tester.pumpAndSettle();
       expect(find.byType(ARCameraView), findsOneWidget);
 
       // Tap "Ephemeris" bottom nav destination
@@ -37,11 +43,24 @@ void main() {
       await tester.tap(find.text('Field Kit'));
       await tester.pumpAndSettle();
       expect(find.byType(FieldKitView), findsOneWidget);
+    });
 
-      // Tap back to "AR Sky View"
-      await tester.tap(find.text('AR Sky View'));
-      await tester.pumpAndSettle();
-      expect(find.byType(ARCameraView), findsOneWidget);
+    testWidgets('Platform tab defaults: Android -> 3D Compass, iOS -> AR Sky View', (WidgetTester tester) async {
+      try {
+        // Test Android platform default
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        await tester.pumpWidget(const LandscapeHelperApp(key: Key('android')));
+        await tester.pumpAndSettle();
+        expect(find.byType(Compass3DView), findsOneWidget);
+
+        // Test iOS platform default
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        await tester.pumpWidget(const LandscapeHelperApp(key: Key('ios')));
+        await tester.pumpAndSettle();
+        expect(find.byType(ARCameraView), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets('Date navigation and Today button', (WidgetTester tester) async {
@@ -80,7 +99,7 @@ void main() {
     });
 
     testWidgets('Filter pills toggle celestial modes', (WidgetTester tester) async {
-      await tester.pumpWidget(const LandscapeHelperApp());
+      await tester.pumpWidget(const LandscapeHelperApp(initialTabIndex: 0));
       await tester.pumpAndSettle();
 
       // Tap "☀️ Sun" filter

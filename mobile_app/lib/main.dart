@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -6,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'engine/engine_ffi.dart';
 import 'models/ephemeris_models.dart';
 import 'models/meteor_shower.dart';
+import 'models/comets_catalog.dart';
 import 'services/feature_gate_service.dart';
 import 'services/sensor_service.dart';
 import 'views/ar_camera_view.dart';
@@ -28,7 +30,8 @@ Future<void> main() async {
 }
 
 class LandscapeHelperApp extends StatelessWidget {
-  const LandscapeHelperApp({super.key});
+  final int? initialTabIndex;
+  const LandscapeHelperApp({super.key, this.initialTabIndex});
 
   @override
   Widget build(BuildContext context) {
@@ -47,13 +50,14 @@ class LandscapeHelperApp extends StatelessWidget {
           surface: Color(0xFF0F172A),
         ),
       ),
-      home: const MainHomeScreen(),
+      home: MainHomeScreen(initialTabIndex: initialTabIndex),
     );
   }
 }
 
 class MainHomeScreen extends StatefulWidget {
-  const MainHomeScreen({super.key});
+  final int? initialTabIndex;
+  const MainHomeScreen({super.key, this.initialTabIndex});
 
   @override
   State<MainHomeScreen> createState() => _MainHomeScreenState();
@@ -92,6 +96,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   late MilkyWayData _milkyWay;
   late List<ConstellationData> _constellations;
   late List<MeteorShowerPosition> _meteorShowers;
+  late List<CometPosition> _comets;
   Set<String> _selectedConstellationIds = {
     'orion',
     'ursa_major',
@@ -114,6 +119,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _currentTabIndex = widget.initialTabIndex ?? (defaultTargetPlatform == TargetPlatform.android ? 2 : 0);
     _recalculateEphemeris();
     // Celestial positions move ~0.25°/min; refresh live position markers every 30s
     _snapshotTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -235,6 +241,15 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
       latitude: lat,
       longitude: lon,
       moonIlluminationFraction: _moonPhase.illuminationFraction,
+    );
+
+    _comets = CometPosition.calculateAll(
+      date: _selectedDate,
+      hour: h,
+      minute: min,
+      utcOffset: offset,
+      latitude: lat,
+      longitude: lon,
     );
   }
 
@@ -471,7 +486,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                       _recalculateEphemeris();
                     });
                   },
-                  child: const Text("Today", style: TextStyle(color: Color(0xFFFFB703), fontSize: 12)),
+                  child: Text(l10n?.todayBtn ?? "Today", style: const TextStyle(color: Color(0xFFFFB703), fontSize: 12)),
                 ),
               ],
             ),
@@ -484,13 +499,13 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.layers_outlined, size: 14, color: Colors.white54),
-                    SizedBox(width: 6),
+                    const Icon(Icons.layers_outlined, size: 14, color: Colors.white54),
+                    const SizedBox(width: 6),
                     Text(
-                      "Filter:",
-                      style: TextStyle(fontSize: 12, color: Colors.white54, fontWeight: FontWeight.w500),
+                      l10n?.filterBarTitle ?? "Filter:",
+                      style: const TextStyle(fontSize: 12, color: Colors.white54, fontWeight: FontWeight.w500),
                     ),
                   ],
                 ),
@@ -635,7 +650,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                         if (_currentTabIndex == 0) ...[
                           const SizedBox(width: 6),
                           _buildFilterPill(
-                            label: "🧭 3D Compass",
+                            label: l10n?.nav3dCompass != null ? "🧭 ${l10n!.nav3dCompass}" : "🧭 3D Compass",
                             isSelected: _show3DCompass,
                             activeColor: const Color(0xFF10B981),
                             onTap: () {
@@ -749,6 +764,11 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   solarTimes: _solarTimes,
                   lunarTimes: _lunarTimes,
                   moonPhase: _moonPhase,
+                  meteorShowers: _meteorShowers,
+                  comets: _comets,
+                  constellations: _constellations,
+                  currentSunPos: _currentSunPos,
+                  currentMoonPos: _currentMoonPos,
                 ),
                 Compass3DView(
                   sunPosition: _currentSunPos,

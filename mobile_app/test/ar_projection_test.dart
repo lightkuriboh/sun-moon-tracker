@@ -109,7 +109,7 @@ void main() {
   });
 
   testWidgets('Unified Filter Bar in LandscapeHelperApp toggles Sun, Moon, Milky Way, and Meteors', (WidgetTester tester) async {
-    await tester.pumpWidget(const LandscapeHelperApp());
+    await tester.pumpWidget(const LandscapeHelperApp(initialTabIndex: 0));
     await tester.pumpAndSettle();
 
     // Verify unified filter bar is present
@@ -153,7 +153,7 @@ void main() {
   });
 
   testWidgets('Unified Filter Bar supports Milky Way mode switching and opacity adjustment', (WidgetTester tester) async {
-    await tester.pumpWidget(const LandscapeHelperApp());
+    await tester.pumpWidget(const LandscapeHelperApp(initialTabIndex: 0));
     await tester.pumpAndSettle();
 
     // Initial state: Virtual mode with 65% opacity pill
