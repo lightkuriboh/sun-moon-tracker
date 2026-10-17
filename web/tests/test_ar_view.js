@@ -262,7 +262,49 @@ ar.stopCamera();
 mockToggleCam.classList.remove('active');
 assert.strictEqual(ar.cameraActive, false);
 assert.strictEqual(mockToggleCam.classList.contains('active'), false);
-console.log("  ✓ Camera Start & Hero Overlay Flow PASSED!");
+// TEST 10: Widest Angle Camera & FOV Defaults
+console.log("[TEST 10] Widest Angle Camera & FOV Defaults...");
+const arWidest = new ARView('ar-canvas', 'camera-video');
+assert.strictEqual(arWidest.fovLong, 80.0, "fovLong should default to widest angle 80°");
+assert.strictEqual(arWidest.fovH, 80.0, "fovH should default to widest angle 80°");
+
+// Test legacy migration: if localStorage had 66.0, it should be migrated to 80.0
+global.localStorage = {
+    _data: { 'ar_fov_long': '66' },
+    getItem(k) { return this._data[k]; },
+    setItem(k, v) { this._data[k] = v; }
+};
+const arMigrate = new ARView('ar-canvas', 'camera-video');
+assert.strictEqual(arMigrate.fovLong, 80.0, "Legacy 66° default should migrate to 80° widest default");
+
+// Test custom user calibration: custom values (e.g. 72°) should be preserved
+global.localStorage._data['ar_fov_long'] = '72';
+const arCustom = new ARView('ar-canvas', 'camera-video');
+assert.strictEqual(arCustom.fovLong, 72.0, "Custom calibrated FOV (72°) should be preserved");
+
+// Test ultra-wide camera enumeration & minZoom constraint application
+let appliedConstraints = null;
+global.navigator.mediaDevices.enumerateDevices = async () => [
+    { kind: 'videoinput', deviceId: 'cam-main', label: 'Back Camera 1x' },
+    { kind: 'videoinput', deviceId: 'cam-ultra', label: 'Back Ultra-Wide Camera 0.5x' }
+];
+global.navigator.mediaDevices.getUserMedia = async (constraints) => {
+    assert.strictEqual(constraints.video.deviceId.ideal, 'cam-ultra', "Should select ultra-wide camera");
+    return {
+        getTracks: () => [{ stop: () => {} }],
+        getVideoTracks: () => [{
+            stop: () => {},
+            getCapabilities: () => ({ zoom: { min: 0.5, max: 5.0 } }),
+            applyConstraints: async (c) => { appliedConstraints = c; }
+        }]
+    };
+};
+await arWidest.startCamera();
+assert.ok(appliedConstraints, "Should apply zoom constraints");
+assert.strictEqual(appliedConstraints.advanced[0].zoom, 0.5, "Should apply minimum zoom (widest view)");
+arWidest.stopCamera();
+
+console.log("  ✓ Widest Angle Camera & FOV Defaults PASSED!");
 
 console.log("\n>>> ALL ARVIEW INTEGRATION TESTS PASSED! <<<\n");
 
