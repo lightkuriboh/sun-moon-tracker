@@ -10,11 +10,12 @@ void main() {
   const dummyMoon = CelestialPosition(azimuth: 0, altitude: 0, distance: 384400, isAboveHorizon: false);
   const dummyPhase = MoonPhaseData(phaseType: 0, name: "New", illuminationFraction: 0, illuminationPercent: 0, ageDays: 0, daysToFullMoon: 14, daysToNewMoon: 0);
 
-  AROverlayPainter createPainter({double heading = 0.0, double pitch = 0.0, double roll = 0.0}) {
+  AROverlayPainter createPainter({double heading = 0.0, double pitch = 0.0, double roll = 0.0, double fovH = 65.0}) {
     return AROverlayPainter(
       heading: heading,
       pitch: pitch,
       roll: roll,
+      fovH: fovH,
       sunPosition: dummySun,
       moonPosition: dummyMoon,
       moonPhase: dummyPhase,

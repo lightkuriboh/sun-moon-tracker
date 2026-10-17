@@ -93,6 +93,10 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
   CameraController? _cameraController;
   bool _isCameraReady = false;
   ui.Image? _milkyWayImage;
+  double _cameraFov = 80.0; // Horizontal field of view in degrees (default: widest angle 80°)
+  double _currentZoom = 1.0;
+  double _minZoom = 1.0;
+  double _maxZoom = 1.0;
 
   // Filtered values (smoothed via low-pass EMA filter)
   double _heading = 180.0; // 0 = N, 90 = E, 180 = S, 270 = W
@@ -194,19 +198,36 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
       final cameras = await availableCameras();
       if (cameras.isEmpty) return;
 
-      // Select back camera
-      final backCamera = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.back,
-        orElse: () => cameras.first,
-      );
+      // Select back camera: prioritize ultra-wide or wide angle camera
+      final backCameras = cameras.where((c) => c.lensDirection == CameraLensDirection.back).toList();
+      CameraDescription selectedCamera = cameras.first;
+      if (backCameras.isNotEmpty) {
+        selectedCamera = backCameras.firstWhere(
+          (c) => c.name.toLowerCase().contains('ultra') || c.name.toLowerCase().contains('0.5'),
+          orElse: () => backCameras.first,
+        );
+      }
 
       _cameraController = CameraController(
-        backCamera,
+        selectedCamera,
         ResolutionPreset.high,
         enableAudio: false,
       );
 
       await _cameraController!.initialize();
+
+      // Configure hardware zoom: default to widest angle (minimum zoom level, e.g. 0.5x)
+      try {
+        final minZoom = await _cameraController!.getMinZoomLevel();
+        final maxZoom = await _cameraController!.getMaxZoomLevel();
+        _minZoom = minZoom;
+        _maxZoom = maxZoom;
+        _currentZoom = minZoom;
+        await _cameraController!.setZoomLevel(minZoom);
+      } catch (e) {
+        debugPrint("Zoom level initialization fallback: $e");
+      }
+
       if (mounted) {
         setState(() {
           _isCameraReady = true;
@@ -303,6 +324,7 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                 heading: _heading,
                 pitch: _pitch,
                 roll: _roll,
+                fovH: _cameraFov,
                 viewMatrix: SensorService.computeViewMatrix(_heading, _pitch, _roll),
                 sunPosition: widget.sunPosition,
                 moonPosition: widget.moonPosition,
@@ -630,6 +652,105 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  const Divider(color: Colors.white24, height: 1),
+                  const SizedBox(height: 8),
+                  // Wide Angle Camera FOV (Calibration)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.camera_alt, color: Color(0xFF38BDF8), size: 14),
+                      const SizedBox(width: 6),
+                      Text(
+                        "Wide FOV: ${_cameraFov.toStringAsFixed(0)}°",
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(width: 6),
+                      if (_cameraFov >= 79.5)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0284C7),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text("Widest", style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                        ),
+                    ],
+                  ),
+                  SizedBox(
+                    width: 200,
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2.0,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                        activeTrackColor: const Color(0xFF38BDF8),
+                        inactiveTrackColor: Colors.white24,
+                        thumbColor: const Color(0xFF38BDF8),
+                      ),
+                      child: Slider(
+                        value: _cameraFov,
+                        min: 50.0,
+                        max: 80.0,
+                        divisions: 30,
+                        label: "${_cameraFov.toStringAsFixed(0)}°",
+                        onChanged: (val) {
+                          setState(() {
+                            _cameraFov = val;
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                  if (_maxZoom > _minZoom) ...[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.zoom_in, color: Color(0xFFFFB703), size: 14),
+                        const SizedBox(width: 6),
+                        Text(
+                          "Zoom: ${_currentZoom.toStringAsFixed(1)}x",
+                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(width: 6),
+                        if ((_currentZoom - _minZoom).abs() < 0.05)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFD97706),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text("Widest", style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                          ),
+                      ],
+                    ),
+                    SizedBox(
+                      width: 200,
+                      child: SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 2.0,
+                          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                          overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                          activeTrackColor: const Color(0xFFFFB703),
+                          inactiveTrackColor: Colors.white24,
+                          thumbColor: const Color(0xFFFFB703),
+                        ),
+                        child: Slider(
+                          value: _currentZoom.clamp(_minZoom, _maxZoom),
+                          min: _minZoom,
+                          max: _maxZoom,
+                          onChanged: (val) async {
+                            setState(() {
+                              _currentZoom = val;
+                            });
+                            try {
+                              await _cameraController?.setZoomLevel(val);
+                            } catch (_) {}
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -816,8 +937,7 @@ class AROverlayPainter extends CustomPainter {
   final ui.Image? milkyWayImage;
   final MilkyWayDisplayMode milkyWayMode;
   final double milkyWayOpacity;
-
-  static const double fovH = 65.0; // Horizontal field of view in degrees
+  final double fovH; // Horizontal field of view in degrees (default: 80.0° widest angle)
 
   // Precomputed camera basis vectors in ENU (East-North-Up) world frame
   double _fx = 0, _fy = 1, _fz = 0; // Forward optical axis
@@ -833,6 +953,7 @@ class AROverlayPainter extends CustomPainter {
     required this.heading,
     required this.pitch,
     required this.roll,
+    this.fovH = 80.0,
     this.viewMatrix,
     required this.sunPosition,
     required this.moonPosition,
@@ -1862,7 +1983,8 @@ class AROverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant AROverlayPainter oldDelegate) {
     if (poseNotifier != null) {
-      return oldDelegate.showSun != showSun ||
+      return oldDelegate.fovH != fovH ||
+          oldDelegate.showSun != showSun ||
           oldDelegate.showMoon != showMoon ||
           oldDelegate.showMilkyWay != showMilkyWay ||
           oldDelegate.milkyWayMode != milkyWayMode ||
@@ -1881,7 +2003,8 @@ class AROverlayPainter extends CustomPainter {
           oldDelegate.moonPosition.azimuth != moonPosition.azimuth ||
           oldDelegate.moonPosition.altitude != moonPosition.altitude;
     }
-    return oldDelegate.heading != heading ||
+    return oldDelegate.fovH != fovH ||
+        oldDelegate.heading != heading ||
         oldDelegate.pitch != pitch ||
         oldDelegate.roll != roll ||
         oldDelegate.showSun != showSun ||

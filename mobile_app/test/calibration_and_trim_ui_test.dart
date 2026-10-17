@@ -404,5 +404,42 @@ void main() {
       await tester.pump();
       expect(find.textContaining('🎯 Align to Sun'), findsNothing);
     });
+
+    testWidgets('AR Camera trim panel displays Wide FOV slider defaulting to 80° (Widest)', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: ARCameraView(
+              sunPosition: sunPos,
+              moonPosition: moonPos,
+              moonPhase: moonPhase,
+              sunTrajectory: sunTraj,
+              moonTrajectory: moonTraj,
+              currentTimeStr: "12:00",
+              currentMinuteOfDay: 720,
+            ),
+          ),
+        ),
+      );
+
+      // Open trim panel
+      final trimIconFinder = find.byIcon(Icons.tune);
+      await tester.tap(trimIconFinder);
+      await tester.pump();
+
+      // Verify Wide FOV is displayed with 80° and "Widest" badge by default
+      expect(find.text('Wide FOV: 80°'), findsOneWidget);
+      expect(find.text('Widest'), findsOneWidget);
+
+      // Locate Slider and drag to adjust FOV
+      final sliderFinder = find.byType(Slider);
+      expect(sliderFinder, findsOneWidget);
+      await tester.drag(sliderFinder, const Offset(-50, 0));
+      await tester.pump();
+
+      // Verify FOV value changed
+      expect(find.text('Wide FOV: 80°'), findsNothing);
+      expect(find.textContaining('Wide FOV:'), findsOneWidget);
+    });
   });
 }
