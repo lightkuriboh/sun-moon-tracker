@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mobile_app/services/sensor_service.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'package:vector_math/vector_math_64.dart';
 
 void main() {
   group('SensorSmoother — Mathematical & Filter Unit Tests', () {
@@ -490,6 +492,130 @@ void main() {
 
       // Test 5: In mock testing instance, returns true without platform invocation
       expect(await service.ensurePermissions(), isTrue);
+    });
+  });
+
+  group('Hardware 3D Rotation Vector & QuaternionPoseFilter Tests', () {
+    test('poseFromDeviceQuaternion extracts exact ENU basis for upright North, East, Zenith, and flat poses', () {
+      // 1. Flat face up, top pointing North: identity quaternion
+      final flat = SensorService.poseFromDeviceQuaternion(Quaternion.identity());
+      expect(flat.compass3dPitch, closeTo(0.0, 0.5));
+      expect(flat.compass3dHeading, closeTo(0.0, 0.5));
+      expect(flat.pitch, closeTo(-90.0, 0.5));
+      expect(flat.roll, closeTo(0.0, 0.5));
+
+      // 2. Upright portrait, back camera facing North: Rx(+90°)
+      final qNorth = Quaternion.axisAngle(Vector3(1, 0, 0), math.pi / 2);
+      final north = SensorService.poseFromDeviceQuaternion(qNorth);
+      expect(north.heading, closeTo(0.0, 0.5));
+      expect(north.pitch, closeTo(0.0, 0.5));
+      expect(north.roll, closeTo(0.0, 0.5));
+      expect(north.compass3dPitch, closeTo(90.0, 0.5));
+
+      // Verify projection basis: row 0 = East, row 1 = Up, row 2 = North
+      expect(north.viewMatrix.getRow(0).x, closeTo(1.0, 1e-4));
+      expect(north.viewMatrix.getRow(1).z, closeTo(1.0, 1e-4));
+      expect(north.viewMatrix.getRow(2).y, closeTo(1.0, 1e-4));
+
+      // 3. Upright portrait facing East (90° clockwise around Z): Rz(-90°) * Rx(+90°)
+      final qEast = Quaternion.axisAngle(Vector3(0, 0, 1), -math.pi / 2) * qNorth;
+      final east = SensorService.poseFromDeviceQuaternion(qEast);
+      expect(east.heading, closeTo(90.0, 0.5));
+      expect(east.pitch, closeTo(0.0, 0.5));
+      expect(east.roll, closeTo(0.0, 0.5));
+
+      // 4. Looking straight up at Zenith (pitch = +90°): Rx(+180°)
+      final qZenith = Quaternion.axisAngle(Vector3(1, 0, 0), math.pi);
+      final zenith = SensorService.poseFromDeviceQuaternion(qZenith);
+      expect(zenith.pitch, closeTo(90.0, 0.5));
+      // Forward vector points straight up (+Z) with zero gimbal lock / NaN
+      final fwd = zenith.viewMatrix.getRow(2);
+      expect(fwd.z, closeTo(1.0, 1e-4));
+      expect(fwd.x.isNaN, isFalse);
+      expect(fwd.y.isNaN, isFalse);
+    });
+
+    test('Native rotation vector stream applies magnetic declination and suppresses fallback streams', () async {
+      final rotController = StreamController<RotationVectorSample>.broadcast();
+      final compassController = StreamController<CompassEvent>.broadcast();
+      final accelController = StreamController<AccelerometerEvent>.broadcast();
+
+      final svc = SensorService.forTesting(
+        rotationVectorStream: rotController.stream,
+        compassStream: compassController.stream,
+        accelStream: accelController.stream,
+      );
+      addTearDown(() {
+        svc.forceStop();
+        rotController.close();
+        compassController.close();
+        accelController.close();
+      });
+
+      // Set East declination +12.5° (e.g. San Francisco)
+      svc.setMagneticDeclination(12.5);
+      svc.start();
+
+      // Emit upright Magnetic East (90° magnetic -> should become 102.5° true)
+      final qMagEast = Quaternion.axisAngle(Vector3(0, 0, 1), -math.pi / 2) *
+          Quaternion.axisAngle(Vector3(1, 0, 0), math.pi / 2);
+      rotController.add(RotationVectorSample(
+        qx: qMagEast.x,
+        qy: qMagEast.y,
+        qz: qMagEast.z,
+        qw: qMagEast.w,
+        accuracy: 3.0,
+        isTrueNorth: false,
+      ));
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(svc.isUsingHardwareQuaternion, isTrue);
+      expect(svc.pose.value.isHardwareQuaternion, isTrue);
+      expect(svc.heading.value, closeTo(102.5, 1.0));
+      expect(svc.pitch.value, closeTo(0.0, 1.0));
+
+      // Verify true-north source (e.g. iOS xTrueNorthZVertical) does NOT double-apply declination
+      final qTrueNorth = Quaternion.axisAngle(Vector3(1, 0, 0), math.pi / 2);
+      for (int i = 0; i < 10; i++) {
+        rotController.add(RotationVectorSample(
+          qx: qTrueNorth.x,
+          qy: qTrueNorth.y,
+          qz: qTrueNorth.z,
+          qw: qTrueNorth.w,
+          accuracy: 3.0,
+          isTrueNorth: true,
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+      final errFromNorth = SensorSmoother.shortestAngleDiff(0.0, svc.heading.value).abs();
+      expect(errFromNorth, lessThan(5.0));
+    });
+
+    test('QuaternionPoseFilter adapts tau smoothly between stationary tremor and fast pan', () {
+      final filter = QuaternionPoseFilter();
+      final q0 = Quaternion.axisAngle(Vector3(1, 0, 0), math.pi / 2);
+      filter.setTarget(q0, 0.016);
+      filter.step(0.016);
+
+      // Stationary micro-tremor (±0.3°): speed stays low, heavy smoothing
+      final qTremor = Quaternion.axisAngle(Vector3(0, 0, 1), 0.3 * math.pi / 180.0) * q0;
+      filter.setTarget(qTremor, 0.016);
+      final qAfterTremor = filter.step(0.016);
+      final tremorPose = SensorService.poseFromDeviceQuaternion(qAfterTremor);
+      expect(SensorSmoother.shortestAngleDiff(0.0, tremorPose.heading).abs(), lessThan(0.15));
+
+      // Fast pan (90°/s = 1.44° per 16ms): converges rapidly with minimal lag
+      double angleDeg = 0.0;
+      for (int i = 0; i < 20; i++) {
+        angleDeg += 1.44;
+        final qPan = Quaternion.axisAngle(Vector3(0, 0, 1), -angleDeg * math.pi / 180.0) * q0;
+        filter.setTarget(qPan, 0.016);
+        filter.step(0.016);
+      }
+      final panPose = SensorService.poseFromDeviceQuaternion(filter.current);
+      // Should trail true angle by less than ~2.5° during fast 90°/s sweep (~25ms lag)
+      expect((panPose.heading - angleDeg).abs(), lessThan(3.0));
     });
   });
 }

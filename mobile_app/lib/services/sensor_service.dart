@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sensors_plus/sensors_plus.dart';
@@ -9,8 +11,9 @@ import 'package:vector_math/vector_math_64.dart';
 /// Represents a 3-axis smoothed orientation in degrees.
 class SmoothedOrientation {
   final double heading; // 0.0 to 360.0
-  final double pitch; // -85.0 to +85.0 (AR elevation)
-  final double roll; // -90.0 to +90.0 (AR roll)
+  final double pitch; // -90.0 to +90.0 (AR elevation)
+  final double roll; // -180.0 to +180.0 (AR roll)
+  final double compass3dHeading; // 0.0 to 360.0 (flat-safe compass heading)
   final double compass3dPitch; // 0.0 to 90.0 (Compass 3D view pitch)
   final double compass3dRoll; // -60.0 to +60.0 (Compass 3D view roll)
 
@@ -18,30 +21,249 @@ class SmoothedOrientation {
     required this.heading,
     required this.pitch,
     required this.roll,
+    double? compass3dHeading,
     this.compass3dPitch = 0.0,
     this.compass3dRoll = 0.0,
-  });
+  }) : compass3dHeading = compass3dHeading ?? heading;
 
   @override
   String toString() =>
       'SmoothedOrientation(heading: ${heading.toStringAsFixed(1)}°, pitch: ${pitch.toStringAsFixed(1)}°, roll: ${roll.toStringAsFixed(1)}°)';
 }
 
+/// Atomic pose snapshot emitted once per display frame.
+/// Avoids redundant multi-notifier listener invocations per tick.
+class PoseSnapshot {
+  final double heading;
+  final double pitch;
+  final double roll;
+  final double compass3dHeading;
+  final double compass3dPitch;
+  final double compass3dRoll;
+  final Matrix3 viewMatrix;
+  final Quaternion orientation;
+  final bool isHardwareQuaternion;
+
+  const PoseSnapshot({
+    required this.heading,
+    required this.pitch,
+    required this.roll,
+    required this.compass3dHeading,
+    required this.compass3dPitch,
+    required this.compass3dRoll,
+    required this.viewMatrix,
+    required this.orientation,
+    this.isHardwareQuaternion = false,
+  });
+
+  factory PoseSnapshot.initial() => PoseSnapshot(
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        compass3dHeading: 0.0,
+        compass3dPitch: 0.0,
+        compass3dRoll: 0.0,
+        viewMatrix: SensorService.computeViewMatrix(0.0, 0.0, 0.0),
+        orientation: Quaternion.identity(),
+      );
+}
+
+/// Raw sample from the native hardware-fused 3D rotation vector channel.
+/// Represents unit quaternion [qx, qy, qz, qw] mapping device frame to Earth ENU.
+class RotationVectorSample {
+  final double qx;
+  final double qy;
+  final double qz;
+  final double qw;
+  final double accuracy;
+  final double screenRotationDeg;
+  final bool isTrueNorth;
+
+  const RotationVectorSample({
+    required this.qx,
+    required this.qy,
+    required this.qz,
+    required this.qw,
+    this.accuracy = 3.0,
+    this.screenRotationDeg = 0.0,
+    this.isTrueNorth = false,
+  });
+
+  static RotationVectorSample? fromChannelEvent(dynamic event) {
+    if (event is List && event.length >= 4) {
+      final qx = (event[0] as num).toDouble();
+      final qy = (event[1] as num).toDouble();
+      final qz = (event[2] as num).toDouble();
+      final qw = (event[3] as num).toDouble();
+      if (!qx.isFinite || !qy.isFinite || !qz.isFinite || !qw.isFinite) {
+        return null;
+      }
+      final acc = event.length >= 5 ? (event[4] as num).toDouble() : 3.0;
+      final rot = event.length >= 6 ? (event[5] as num).toDouble() : 0.0;
+      final isTrue = event.length >= 7 ? ((event[6] as num).toDouble() > 0.5) : false;
+      return RotationVectorSample(
+        qx: qx,
+        qy: qy,
+        qz: qz,
+        qw: qw,
+        accuracy: acc,
+        screenRotationDeg: rot,
+        isTrueNorth: isTrue,
+      );
+    }
+    return null;
+  }
+}
+
+/// 1€-inspired speed-adaptive quaternion SLERP filter on S³.
+/// Eliminates hand tremor when stationary while tracking rapid sweeps with ~14ms latency
+/// and zero gimbal lock at zenith (+90°) or nadir (-90°).
+class QuaternionPoseFilter {
+  final double tauStillSec;
+  final double tauMoveSec;
+  final double speedLowDegPerSec;
+  final double speedHighDegPerSec;
+
+  Quaternion _current = Quaternion.identity();
+  Quaternion _target = Quaternion.identity();
+  Quaternion? _prevTarget;
+  double _filteredSpeedDegPerSec = 0.0;
+  bool _initialized = false;
+
+  QuaternionPoseFilter({
+    this.tauStillSec = 0.085,
+    this.tauMoveSec = 0.014,
+    this.speedLowDegPerSec = 3.0,
+    this.speedHighDegPerSec = 35.0,
+  });
+
+  bool get isInitialized => _initialized;
+  double get filteredSpeedDegPerSec => _filteredSpeedDegPerSec;
+  Quaternion get current => _current;
+
+  void reset() {
+    _current = Quaternion.identity();
+    _target = Quaternion.identity();
+    _prevTarget = null;
+    _filteredSpeedDegPerSec = 0.0;
+    _initialized = false;
+  }
+
+  /// Apply an immediate yaw reseed (e.g. manual trim / Align to Sun) without lag.
+  void rotateWorldYawImmediate(double deltaClockwiseDeg) {
+    if (!_initialized) return;
+    final qYaw = _quatFromZAxisRad(-deltaClockwiseDeg * math.pi / 180.0);
+    _current = (qYaw * _current).normalized();
+    _target = (qYaw * _target).normalized();
+    if (_prevTarget != null) {
+      _prevTarget = (qYaw * _prevTarget!).normalized();
+    }
+  }
+
+  void setTarget(Quaternion qTarget, double dtSec) {
+    final normQ = qTarget.normalized();
+    if (!_initialized) {
+      _current = normQ.clone();
+      _target = normQ.clone();
+      _prevTarget = normQ.clone();
+      _filteredSpeedDegPerSec = 0.0;
+      _initialized = true;
+      return;
+    }
+
+    if (_prevTarget != null && dtSec > 1e-4) {
+      final dot = (_prevTarget!.x * normQ.x +
+              _prevTarget!.y * normQ.y +
+              _prevTarget!.z * normQ.z +
+              _prevTarget!.w * normQ.w)
+          .abs()
+          .clamp(0.0, 1.0);
+      final angleDeg = 2.0 * math.acos(dot) * 180.0 / math.pi;
+      final instantSpeed = (angleDeg / dtSec).clamp(0.0, 720.0);
+      _filteredSpeedDegPerSec = _filteredSpeedDegPerSec * 0.7 + instantSpeed * 0.3;
+    }
+    _prevTarget = normQ.clone();
+    _target = normQ;
+  }
+
+  Quaternion step(double dtSec) {
+    if (!_initialized) return _current;
+    final dt = dtSec.clamp(0.001, 0.1);
+    final rawT = ((_filteredSpeedDegPerSec - speedLowDegPerSec) /
+            (speedHighDegPerSec - speedLowDegPerSec))
+        .clamp(0.0, 1.0);
+    // Smoothstep curve for natural acceleration transition
+    final smoothT = rawT * rawT * (3.0 - 2.0 * rawT);
+    final tau = tauStillSec + (tauMoveSec - tauStillSec) * smoothT;
+    final alpha = 1.0 - math.exp(-dt / tau);
+    _current = slerp(_current, _target, alpha);
+    // Decay speed gently between sensor samples so it settles when phone stops
+    _filteredSpeedDegPerSec *= math.exp(-dt / 0.12);
+    return _current;
+  }
+
+  /// Angular distance in degrees between current smoothed pose and latest target.
+  double get angularResidualDeg {
+    if (!_initialized) return 0.0;
+    final dot = (_current.x * _target.x +
+            _current.y * _target.y +
+            _current.z * _target.z +
+            _current.w * _target.w)
+        .abs()
+        .clamp(0.0, 1.0);
+    return 2.0 * math.acos(dot) * 180.0 / math.pi;
+  }
+
+  static Quaternion slerp(Quaternion a, Quaternion b, double t) {
+    if (t <= 0.0) return a.clone();
+    if (t >= 1.0) return b.clone();
+
+    double bx = b.x, by = b.y, bz = b.z, bw = b.w;
+    double cosOmega = a.x * bx + a.y * by + a.z * bz + a.w * bw;
+    if (cosOmega < 0.0) {
+      cosOmega = -cosOmega;
+      bx = -bx;
+      by = -by;
+      bz = -bz;
+      bw = -bw;
+    }
+
+    double k0, k1;
+    if (cosOmega > 0.9995) {
+      k0 = 1.0 - t;
+      k1 = t;
+    } else {
+      final omega = math.acos(cosOmega.clamp(-1.0, 1.0));
+      final sinOmega = math.sin(omega);
+      k0 = math.sin((1.0 - t) * omega) / sinOmega;
+      k1 = math.sin(t * omega) / sinOmega;
+    }
+
+    return Quaternion(
+      a.x * k0 + bx * k1,
+      a.y * k0 + by * k1,
+      a.z * k0 + bz * k1,
+      a.w * k0 + bw * k1,
+    ).normalized();
+  }
+
+  static Quaternion _quatFromZAxisRad(double rad) {
+    final half = rad * 0.5;
+    return Quaternion(0.0, 0.0, math.sin(half), math.cos(half));
+  }
+}
+
 /// Multi-stage adaptive sensor smoothing filter to eliminate hand-shake jitter
 /// while maintaining responsive tracking during intentional sweeping.
-///
-/// Implements 3 stages:
-/// 1. Jitter Gate (adaptive deadband + spike rejection)
-/// 2. Adaptive EMA (dynamic alpha based on angular velocity)
-/// 3. Velocity Damping (overshoot prevention on direction changes)
+/// Used as the fallback filter when hardware 3D rotation vector is unavailable.
 class SensorSmoother {
   final double deadbandMin; // e.g. 0.08° during fast motion
-  final double deadbandMax; // e.g. 0.30° when stationary
+  final double deadbandMax; // e.g. 0.25° when stationary
   final double spikeRejectThreshold; // e.g. 30.0° / frame
-  final double alphaMin; // e.g. 0.06 (heavy smoothing, ~0.5 Hz)
-  final double alphaMax; // e.g. 0.25 (fast tracking, ~2.0 Hz)
-  final double velocityLow; // e.g. 2.0 °/s
-  final double velocityHigh; // e.g. 15.0 °/s
+  final double alphaMin; // e.g. 0.06 (heavy smoothing when still)
+  final double alphaMax; // e.g. 0.40 (fast tracking during sweeps)
+  final double velocityLow; // e.g. 3.0 °/s
+  final double velocityHigh; // e.g. 20.0 °/s
   final double overshootDamp; // e.g. 0.5
   final int spikeConfirmCount; // consecutive frames before re-acquiring spike (default 3)
 
@@ -73,11 +295,11 @@ class SensorSmoother {
   bool _initialized = false;
 
   SensorSmoother({
-    this.deadbandMin = 0.12,
-    this.deadbandMax = 0.35,
+    this.deadbandMin = 0.08,
+    this.deadbandMax = 0.25,
     this.spikeRejectThreshold = 30.0,
-    this.alphaMin = 0.05,
-    this.alphaMax = 0.25,
+    this.alphaMin = 0.06,
+    this.alphaMax = 0.40,
     this.velocityLow = 3.0,
     this.velocityHigh = 20.0,
     this.overshootDamp = 0.5,
@@ -142,7 +364,7 @@ class SensorSmoother {
     required double rawRoll,
     double rawCompass3dPitch = 0.0,
     double rawCompass3dRoll = 0.0,
-    double dt = 0.02, // 20ms = 50 FPS default
+    double dt = 0.02,
   }) {
     if (dt <= 0) dt = 0.02;
 
@@ -162,19 +384,17 @@ class SensorSmoother {
         heading: _smoothedHeading,
         pitch: _smoothedPitch,
         roll: _smoothedRoll,
+        compass3dHeading: _smoothedHeading,
         compass3dPitch: _smoothedCompass3dPitch,
         compass3dRoll: _smoothedCompass3dRoll,
       );
     }
 
-    // -------------------------------------------------------------
-    // Stage 1: Jitter Gate (Pre-filter: Spike Rejection & Re-acquisition)
-    // -------------------------------------------------------------
+    // Stage 1: Jitter Gate (Spike Rejection & Re-acquisition)
     final dRawH = shortestAngleDiff(rawHeading, _prevRawHeading);
     final dRawP = rawPitch - _prevRawPitch;
     final dRawR = rawRoll - _prevRawRoll;
 
-    // Per-axis instant speed calculation from raw sensor deltas
     final instantSpeedH = dRawH.abs() / dt;
     final instantSpeedP = dRawP.abs() / dt;
     final instantSpeedR = dRawR.abs() / dt;
@@ -195,7 +415,6 @@ class SensorSmoother {
       }
 
       if (_spikeCountH >= spikeConfirmCount) {
-        // Confirmed intentional turn or orientation re-acquisition
         filteredRawH = rawHeading;
         _prevRawHeading = rawHeading;
         _spikeCountH = 0;
@@ -272,9 +491,11 @@ class SensorSmoother {
       filteredRawR = _smoothedRoll;
     }
 
-    // -------------------------------------------------------------
-    // Stage 2: Adaptive EMA (Per-Axis Frequency-Dependent Smoothing)
-    // -------------------------------------------------------------
+    // Stage 2: Adaptive EMA (dt-normalized so 60Hz/120Hz displays feel identical)
+    final dtScale = (dt / 0.02).clamp(0.25, 2.5);
+    double scaleAlpha(double baseAlpha) =>
+        (1.0 - math.pow(1.0 - baseAlpha.clamp(0.01, 0.99), dtScale)).toDouble();
+
     final tH = ((_recentSpeedH - velocityLow) / (velocityHigh - velocityLow))
         .clamp(0.0, 1.0);
     final tP = ((_recentSpeedP - velocityLow) / (velocityHigh - velocityLow))
@@ -282,9 +503,9 @@ class SensorSmoother {
     final tR = ((_recentSpeedR - velocityLow) / (velocityHigh - velocityLow))
         .clamp(0.0, 1.0);
 
-    final alphaH = alphaMin + (alphaMax - alphaMin) * tH;
-    final alphaP = alphaMin + (alphaMax - alphaMin) * tP;
-    final alphaR = alphaMin + (alphaMax - alphaMin) * tR;
+    final alphaH = scaleAlpha(alphaMin + (alphaMax - alphaMin) * tH);
+    final alphaP = scaleAlpha(alphaMin + (alphaMax - alphaMin) * tP);
+    final alphaR = scaleAlpha(alphaMin + (alphaMax - alphaMin) * tR);
 
     final targetDiffH = shortestAngleDiff(filteredRawH, _smoothedHeading);
     final targetDiffP = filteredRawP - _smoothedPitch;
@@ -294,9 +515,7 @@ class SensorSmoother {
     double velP = targetDiffP * alphaP;
     double velR = targetDiffR * alphaR;
 
-    // -------------------------------------------------------------
     // Stage 3: Velocity Damping (Overshoot Prevention)
-    // -------------------------------------------------------------
     if (_prevVelocityH != 0 && (velH > 0) != (_prevVelocityH > 0)) {
       velH *= overshootDamp;
     }
@@ -315,7 +534,6 @@ class SensorSmoother {
     _smoothedPitch = (_smoothedPitch + velP).clamp(-85.0, 85.0);
     _smoothedRoll = (_smoothedRoll + velR).clamp(-90.0, 90.0);
 
-    // Compass 3D smoothing
     final dC3dPitch = rawCompass3dPitch - _smoothedCompass3dPitch;
     final dC3dRoll = rawCompass3dRoll - _smoothedCompass3dRoll;
     _smoothedCompass3dPitch =
@@ -327,6 +545,7 @@ class SensorSmoother {
       heading: _smoothedHeading,
       pitch: _smoothedPitch,
       roll: _smoothedRoll,
+      compass3dHeading: _smoothedHeading,
       compass3dPitch: _smoothedCompass3dPitch,
       compass3dRoll: _smoothedCompass3dRoll,
     );
@@ -335,36 +554,31 @@ class SensorSmoother {
 
 /// Compass sensor calibration and accuracy level.
 enum CompassAccuracy {
-  /// Unreliable / severely uncalibrated (hard-iron distortion). Figure-8 motion required.
   unreliable,
-
-  /// Low accuracy (sensor requires figure-8 motion).
   low,
-
-  /// Medium accuracy.
   medium,
-
-  /// High accuracy (fully calibrated).
   high,
 }
 
 /// Device mount inversion mode.
 enum InversionMode {
-  /// Automatically infer inversion status via accelerometer Y threshold.
   auto,
-
-  /// Enforce normal upright orientation (manual override).
   normal,
-
-  /// Enforce inverted/upside-down orientation (manual override).
   inverted,
 }
 
-/// Singleton service managing shared device compass & accelerometer streams.
+/// Singleton service managing shared device orientation sensors.
 ///
-/// Prevents redundant sensor streams across ARCameraView and Compass3DView,
-/// battery drain, and conflicting smoothing states.
+/// Prefers native hardware-fused 3D Rotation Vector (Android TYPE_ROTATION_VECTOR /
+/// iOS CoreMotion CMDeviceMotion) via EventChannel for zero gimbal lock, gyro-stabilized
+/// pitch/roll, and WMM-2025 true-north alignment. Automatically falls back to
+/// flutter_compass + accelerometer when the native channel is unavailable.
 class SensorService {
+  static const EventChannel _nativeOrientationChannel =
+      EventChannel('com.landscape.helper/orientation');
+  static const MethodChannel _cameraInfoChannel =
+      MethodChannel('com.landscape.helper/camera_info');
+
   static SensorService _instance = SensorService._internal();
 
   factory SensorService() => _instance;
@@ -378,28 +592,41 @@ class SensorService {
   SensorService.forTesting({
     Stream<CompassEvent>? compassStream,
     Stream<AccelerometerEvent>? accelStream,
+    Stream<RotationVectorSample>? rotationVectorStream,
     this.samplingPeriod = SensorInterval.gameInterval,
   })  : _customCompassStream = compassStream,
-        _customAccelStream = accelStream {
+        _customAccelStream = accelStream,
+        _customRotationStream = rotationVectorStream,
+        _isTestInstance = true {
     _initDefaults();
   }
 
   SensorService._internal()
       : samplingPeriod = SensorInterval.gameInterval,
         _customCompassStream = null,
-        _customAccelStream = null {
+        _customAccelStream = null,
+        _customRotationStream = null,
+        _isTestInstance = false {
     _initDefaults();
   }
 
   void _initDefaults() {
     _smoother = SensorSmoother();
+    _quatFilter = QuaternionPoseFilter();
   }
 
   final Stream<CompassEvent>? _customCompassStream;
   final Stream<AccelerometerEvent>? _customAccelStream;
+  final Stream<RotationVectorSample>? _customRotationStream;
+  final bool _isTestInstance;
   final Duration samplingPeriod;
 
   late SensorSmoother _smoother;
+  late QuaternionPoseFilter _quatFilter;
+
+  /// Atomic pose snapshot updated once per display frame.
+  final ValueNotifier<PoseSnapshot> pose =
+      ValueNotifier<PoseSnapshot>(PoseSnapshot.initial());
 
   final ValueNotifier<double> heading = ValueNotifier<double>(0.0);
   final ValueNotifier<double> pitch = ValueNotifier<double>(0.0);
@@ -421,6 +648,10 @@ class SensorService {
   /// User manual heading calibration offset in degrees [-180.0, +180.0].
   final ValueNotifier<double> calibrationOffset = ValueNotifier<double>(0.0);
 
+  /// WMM-2025 local magnetic declination in degrees (East positive, West negative).
+  /// Applied automatically to magnetic-north sensor sources (Android).
+  final ValueNotifier<double> magneticDeclination = ValueNotifier<double>(0.0);
+
   final ValueNotifier<bool> isSensorActive = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isAvailable = ValueNotifier<bool>(false);
   final ValueNotifier<bool> isUpsideDown = ValueNotifier<bool>(false);
@@ -437,9 +668,16 @@ class SensorService {
     }
   }
 
+  StreamSubscription<dynamic>? _nativeRotSub;
   StreamSubscription<CompassEvent>? _compassSub;
   StreamSubscription<AccelerometerEvent>? _accelSub;
   Timer? _smoothTimer;
+  Ticker? _vsyncTicker;
+  Duration? _lastTickerElapsed;
+  int _lastNativeSampleUs = 0;
+  bool _usingNativeQuaternion = false;
+  bool _permissionGranted = false;
+  bool _samplePending = false;
 
   int _listenerCount = 0;
 
@@ -456,25 +694,58 @@ class SensorService {
 
   bool _hasHeadingSample = false;
   bool _hasAccelSample = false;
+  bool _hasNativeQuatSample = false;
 
   int get subscriberCount => _listenerCount;
+  bool get isUsingHardwareQuaternion => _usingNativeQuaternion;
+
+  /// Queries physical back camera intrinsics (long-edge FOV in degrees, focal length,
+  /// physical sensor dimensions) from Android Camera2 / iOS AVFoundation.
+  static Future<Map<String, dynamic>?> queryBackCameraIntrinsics({String? cameraId}) async {
+    try {
+      final res = await _cameraInfoChannel.invokeMethod<dynamic>(
+        'getBackCameraIntrinsics',
+        cameraId != null ? {'cameraId': cameraId} : null,
+      );
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (_) {
+      // Headless tests or unsupported platforms gracefully return null
+    }
+    return null;
+  }
 
   /// Parses raw accuracy values into standardized CompassAccuracy enum.
   /// Handles both Android status constants (0..3) and iOS degrees uncertainty.
   static CompassAccuracy parseAccuracy(double? raw) {
     if (raw == null || raw < 0) return CompassAccuracy.unreliable;
-    // Android SensorManager status constants (0=unreliable, 1=low, 2=med, 3=high)
     if (raw <= 3.0) {
       if (raw == 0.0) return CompassAccuracy.unreliable;
       if (raw == 1.0) return CompassAccuracy.low;
       if (raw == 2.0) return CompassAccuracy.medium;
       return CompassAccuracy.high;
     }
-    // iOS deviation in degrees
     if (raw <= 15.0) return CompassAccuracy.high;
     if (raw <= 25.0) return CompassAccuracy.medium;
     if (raw <= 45.0) return CompassAccuracy.low;
     return CompassAccuracy.unreliable;
+  }
+
+  /// Sets local WMM-2025 magnetic declination (East positive, West negative).
+  void setMagneticDeclination(double declinationDeg) {
+    if (!declinationDeg.isFinite) return;
+    final clamped = declinationDeg.clamp(-180.0, 180.0);
+    final delta = clamped - magneticDeclination.value;
+    if (delta.abs() < 1e-4) return;
+    magneticDeclination.value = clamped;
+    if (_usingNativeQuaternion && _hasNativeQuatSample) {
+      _quatFilter.rotateWorldYawImmediate(delta);
+    } else if (_hasHeadingSample && defaultTargetPlatform == TargetPlatform.android) {
+      _rawTargetHeading = (_rawTargetHeading + delta + 360.0) % 360.0;
+      _smoother.reseedHeading(delta);
+      heading.value = (_smoother.smoothedHeading + 360.0) % 360.0;
+    }
   }
 
   /// Sets manual calibration yaw offset in degrees.
@@ -482,52 +753,60 @@ class SensorService {
     final normalized = ((offset % 360.0) + 540.0) % 360.0 - 180.0;
     final delta = normalized - calibrationOffset.value;
     calibrationOffset.value = normalized;
-    if (_hasHeadingSample) {
+    if (_usingNativeQuaternion && _hasNativeQuatSample) {
+      _quatFilter.rotateWorldYawImmediate(delta);
+      _emitFromQuaternion(_quatFilter.current);
+    } else if (_hasHeadingSample) {
       _rawTargetHeading = (_rawTargetHeading + delta + 360.0) % 360.0;
       _smoother.reseedHeading(delta);
       heading.value = (_smoother.smoothedHeading + 360.0) % 360.0;
+      _emitPoseSnapshot(
+        h: heading.value,
+        p: pitch.value,
+        r: roll.value,
+        c3dH: heading.value,
+        c3dP: compass3dPitch.value,
+        c3dR: compass3dRoll.value,
+        vMat: computeViewMatrix(heading.value, pitch.value, roll.value),
+        quat: computeOrientationQuaternion(heading.value, pitch.value, roll.value),
+        hwQuat: false,
+      );
     }
   }
 
-  /// Nudges manual calibration by [deltaDeg] (e.g. +1.0°, -5.0°).
   void nudgeCalibration(double deltaDeg) {
     setCalibrationOffset(calibrationOffset.value + deltaDeg);
   }
 
-  /// Clears manual calibration offset.
   void resetCalibration() {
     setCalibrationOffset(0.0);
   }
 
-  /// Aligns current heading to a known landmark/celestial azimuth (e.g. Sun azimuth).
   void alignToKnownAzimuth(double knownAzimuth) {
-    // Current untrimmed heading:
-    final untrimmed = ((heading.value - calibrationOffset.value) % 360.0 + 360.0) % 360.0;
-    // We want: untrimmed + newOffset = knownAzimuth
+    final untrimmed =
+        ((heading.value - calibrationOffset.value) % 360.0 + 360.0) % 360.0;
     final neededOffset = knownAzimuth - untrimmed;
     setCalibrationOffset(neededOffset);
   }
 
   /// Normalizes compass heading across platforms.
-  /// flutter_compass on both Android and iOS reports standard clockwise compass heading
-  /// (North = 0°, East = 90°, South = 180°, West = 270°).
   static double normalizeHeadingForPlatform(double rawHeading, {bool? isAndroid}) {
     return (rawHeading % 360.0 + 360.0) % 360.0;
   }
 
-  /// Explicitly apply inversion state and reseed smoother.
   void _applyInversion(bool inverted) {
     if (isUpsideDown.value != inverted) {
       isUpsideDown.value = inverted;
-      if (_hasHeadingSample) {
-        _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
+      if (!_usingNativeQuaternion) {
+        if (_hasHeadingSample) {
+          _rawTargetHeading = (_rawTargetHeading + 180.0) % 360.0;
+        }
+        _smoother.reseedHeading(180.0);
+        heading.value = (_smoother.smoothedHeading + 360.0) % 360.0;
       }
-      _smoother.reseedHeading(180.0);
-      heading.value = (_smoother.smoothedHeading + 360.0) % 360.0;
     }
   }
 
-  /// Sets device mount inversion mode.
   void setInversionMode(InversionMode mode) {
     inversionMode.value = mode;
     if (mode == InversionMode.inverted) {
@@ -537,7 +816,6 @@ class SensorService {
     }
   }
 
-  /// Cycles between Auto -> Inverted -> Normal -> Auto.
   void cycleInversionMode() {
     switch (inversionMode.value) {
       case InversionMode.auto:
@@ -552,38 +830,41 @@ class SensorService {
     }
   }
 
-  /// Set upside down mount status manually, locking mode out of auto.
   void setUpsideDown(bool inverted) {
     setInversionMode(
       inverted ? InversionMode.inverted : InversionMode.normal,
     );
   }
 
-  /// Toggle upside down mount status manually.
   void toggleUpsideDown() {
     setUpsideDown(!isUpsideDown.value);
   }
 
-  /// Ensures platform permissions required for device orientation/compass
-  /// calculations are granted.
-  /// If newly acquired and sensors are active, cleanly restarts streams so Android
-  /// SensorManager and fused orientation provider register with full permissions.
+  /// Ensures platform permissions required for location/true-north orientation are granted.
+  /// Only restarts streams when permission transitions from denied to granted, avoiding
+  /// spurious filter resets and stutter on resume or tab switches.
   Future<bool> ensurePermissions({
     Future<LocationPermission> Function()? permissionChecker,
     Future<LocationPermission> Function()? permissionRequester,
   }) async {
-    if (_customCompassStream != null) return true;
+    if (_isTestInstance) return true;
 
     try {
       final check = permissionChecker ?? Geolocator.checkPermission;
       final request = permissionRequester ?? Geolocator.requestPermission;
 
       LocationPermission perm = await check();
+      final wasAlreadyGranted = perm == LocationPermission.whileInUse ||
+          perm == LocationPermission.always;
       if (perm == LocationPermission.denied) {
         perm = await request();
       }
-      if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
-        if (_listenerCount > 0) {
+      final nowGranted = perm == LocationPermission.whileInUse ||
+          perm == LocationPermission.always;
+      if (nowGranted) {
+        final newlyAcquired = !wasAlreadyGranted && !_permissionGranted;
+        _permissionGranted = true;
+        if (newlyAcquired && _listenerCount > 0) {
           _stopStreams();
           _startStreams();
         }
@@ -595,7 +876,6 @@ class SensorService {
     return false;
   }
 
-  /// Start sensor subscriptions. Increment subscriber count.
   void start() {
     _listenerCount++;
     if (_listenerCount == 1) {
@@ -603,7 +883,6 @@ class SensorService {
     }
   }
 
-  /// Stop sensor subscriptions when all subscribers release.
   void stop() {
     if (_listenerCount > 0) {
       _listenerCount--;
@@ -613,7 +892,6 @@ class SensorService {
     }
   }
 
-  /// Force stop regardless of subscriber count.
   void forceStop() {
     _listenerCount = 0;
     _stopStreams();
@@ -622,20 +900,74 @@ class SensorService {
   void _startStreams() {
     isSensorActive.value = true;
     _smoother.reset();
+    _quatFilter.reset();
+    _usingNativeQuaternion = false;
+    _hasNativeQuatSample = false;
+    _lastNativeSampleUs = 0;
 
+    // 1. Try native hardware-fused 3D rotation vector first (Android/iOS or test stream)
+    final bool shouldTryNativeChannel = _customRotationStream != null ||
+        (!_isTestInstance &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS));
+
+    if (shouldTryNativeChannel) {
+      try {
+        final Stream<dynamic> rotStream = _customRotationStream ??
+            _nativeOrientationChannel.receiveBroadcastStream();
+        _nativeRotSub = rotStream.listen(
+          (dynamic raw) {
+            final sample = raw is RotationVectorSample
+                ? raw
+                : RotationVectorSample.fromChannelEvent(raw);
+            if (sample != null) {
+              _handleNativeRotationVector(sample);
+            }
+          },
+          onError: (_) {
+            // Silently fall back to flutter_compass + accelerometer
+            _nativeRotSub?.cancel();
+            _nativeRotSub = null;
+          },
+          onDone: () {
+            _nativeRotSub = null;
+          },
+        );
+      } catch (_) {
+        // Channel unavailable in headless tests; fallback streams handle tracking
+      }
+    }
+
+    // 2. Fallback streams (cancelled automatically once hardware quaternion arrives)
+    if (_customRotationStream == null) {
+      _startFallbackStreams();
+    }
+
+    // 3. Display-synced vsync Ticker in app runtime, or 16ms timer in headless unit tests
+    _startFrameLoop();
+  }
+
+  void _startFallbackStreams() {
     final compassEvents = _customCompassStream ?? FlutterCompass.events;
     if (compassEvents != null) {
       _compassSub = compassEvents.listen(
         (CompassEvent event) {
+          if (_usingNativeQuaternion) return;
           if (event.heading != null) {
             double h = normalizeHeadingForPlatform(event.heading!);
-            h = (h + calibrationOffset.value + 360.0) % 360.0;
+            // Android flutter_compass reports magnetic north; apply WMM declination
+            final decl = (!_isTestInstance &&
+                    defaultTargetPlatform == TargetPlatform.android)
+                ? magneticDeclination.value
+                : 0.0;
+            h = (h + decl + calibrationOffset.value + 360.0) % 360.0;
             if (isUpsideDown.value) {
               h = (h + 180.0) % 360.0;
             }
             _rawTargetHeading = h;
             _hasHeadingSample = true;
             isAvailable.value = true;
+            _wakeFrameLoop();
           }
           if (event.accuracy != null) {
             rawAccuracy.value = event.accuracy;
@@ -643,7 +975,9 @@ class SensorService {
           }
         },
         onError: (_) {
-          isAvailable.value = false;
+          if (!_usingNativeQuaternion) {
+            isAvailable.value = false;
+          }
         },
       );
     }
@@ -651,14 +985,13 @@ class SensorService {
     final accelEvents = _customAccelStream ??
         accelerometerEventStream(samplingPeriod: samplingPeriod);
     _accelSub = accelEvents.listen((AccelerometerEvent event) {
+      if (_usingNativeQuaternion) return;
       final mag = math.sqrt(
         event.x * event.x + event.y * event.y + event.z * event.z,
       );
       if (mag < 0.5) return; // Ignore free-fall
 
       if (inversionMode.value == InversionMode.auto) {
-        // Hysteresis: flip to upside-down when Y < -7.5 m/s² (phone held completely upside down)
-        // flip back to upright when Y > 3.5 m/s²
         if (event.y < -7.5 && !isUpsideDown.value) {
           _applyInversion(true);
         } else if (event.y > 3.5 && isUpsideDown.value) {
@@ -672,43 +1005,39 @@ class SensorService {
         _fltAccelZ = event.z;
         _hasAccelPrev = true;
       } else {
-        // Low-pass filter to attenuate 8-12 Hz hand tremors while preserving static orientation.
-        // Apply stronger damping on lateral X-axis to reject arm pan acceleration during camera sweeps.
-        const accelFilterWeight = 0.20;
-        const accelFilterWeightX = 0.08;
-        _fltAccelX = _fltAccelX * (1.0 - accelFilterWeightX) + event.x * accelFilterWeightX;
-        _fltAccelY = _fltAccelY * (1.0 - accelFilterWeight) + event.y * accelFilterWeight;
-        _fltAccelZ = _fltAccelZ * (1.0 - accelFilterWeight) + event.z * accelFilterWeight;
+        const accelFilterWeight = 0.28;
+        const accelFilterWeightX = 0.14;
+        _fltAccelX =
+            _fltAccelX * (1.0 - accelFilterWeightX) + event.x * accelFilterWeightX;
+        _fltAccelY =
+            _fltAccelY * (1.0 - accelFilterWeight) + event.y * accelFilterWeight;
+        _fltAccelZ =
+            _fltAccelZ * (1.0 - accelFilterWeight) + event.z * accelFilterWeight;
       }
 
       final effY = isUpsideDown.value ? -_fltAccelY : _fltAccelY;
       final effX = isUpsideDown.value ? -_fltAccelX : _fltAccelX;
       final effZ = _fltAccelZ;
 
-      // AR Camera elevation pitch & roll (portrait camera view)
-      // At horizon upright (y ≈ 9.8, z ≈ 0): pitch = 0°
-      // Up to zenith (z ≈ -9.8, y ≈ 0): pitch = +90°
-      // Down to nadir (z ≈ +9.8, y ≈ 0): pitch = -90°
       final arPitchDeg = math.atan2(-effZ, effY) * 180.0 / math.pi;
       final rawArRollDeg = math.atan2(effX, effY) * 180.0 / math.pi;
 
-      // Deadband small roll deviations (< 6.0°) caused by natural hand tremor,
-      // wrist biomechanics, and lateral arm panning acceleration.
-      // This keeps the AR celestial sphere locked level with the horizon,
-      // while smoothly preserving intentional landscape rotation (> 6.0°).
+      // Deadband small lateral panning/tremor roll (< 6.0°), then smoothly blend
+      // to true 1:1 horizon roll for deliberate tilts so landscape tilt isn't under-rolled.
       double arRollDeg = rawArRollDeg;
       if (arRollDeg.abs() < 6.0) {
         arRollDeg = 0.0;
       } else {
-        arRollDeg = (arRollDeg - (arRollDeg > 0 ? 6.0 : -6.0)) * 0.85;
+        final sign = arRollDeg > 0 ? 1.0 : -1.0;
+        final excess = arRollDeg.abs() - 6.0;
+        // Blend offset back to true angle over [6°, 30°]
+        final blend = (excess / 24.0).clamp(0.0, 1.0);
+        arRollDeg = sign * (excess + 6.0 * blend);
       }
 
       _rawTargetPitch = arPitchDeg.clamp(-85.0, 85.0);
       _rawTargetRoll = arRollDeg.clamp(-90.0, 90.0);
 
-      // Compass 3D hemisphere pitch & roll:
-      // When phone lies flat face up: event.z ≈ 9.8, y ≈ 0 -> pitch = 0°
-      // When lifted upright: event.y ≈ 9.8, z ≈ 0 -> pitch = 90°
       final c3dPitchDeg = math.atan2(effY, effZ.abs()) * 180.0 / math.pi;
       final c3dRollDeg = math.atan2(
             effX,
@@ -722,39 +1051,300 @@ class SensorService {
 
       _hasAccelSample = true;
       isAvailable.value = true;
+      _wakeFrameLoop();
     });
+  }
 
-    // 50 FPS smoothing ticker (20ms)
-    _smoothTimer = Timer.periodic(const Duration(milliseconds: 20), (_) {
-      if (!_hasHeadingSample && !_hasAccelSample) return;
+  void _handleNativeRotationVector(RotationVectorSample sample) {
+    if (!_usingNativeQuaternion) {
+      _usingNativeQuaternion = true;
+      // Stop redundant fallback streams once hardware-fused 3D quaternion is active
+      _compassSub?.cancel();
+      _compassSub = null;
+      _accelSub?.cancel();
+      _accelSub = null;
+    }
 
-      final smoothed = _smoother.update(
-        rawHeading: _rawTargetHeading,
-        rawPitch: _rawTargetPitch,
-        rawRoll: _rawTargetRoll,
-        rawCompass3dPitch: _rawTargetC3dPitch,
-        rawCompass3dRoll: _rawTargetC3dRoll,
-        dt: 0.02,
-      );
+    final nowUs = DateTime.now().microsecondsSinceEpoch;
+    final dtSec = _lastNativeSampleUs > 0
+        ? ((nowUs - _lastNativeSampleUs) / 1e6).clamp(0.002, 0.2)
+        : 0.016;
+    _lastNativeSampleUs = nowUs;
 
-      heading.value = smoothed.heading;
-      pitch.value = smoothed.pitch;
-      roll.value = smoothed.roll;
-      compass3dPitch.value = smoothed.compass3dPitch;
-      compass3dRoll.value = smoothed.compass3dRoll;
+    // 1. Raw device-to-world ENU quaternion from hardware sensor fusion
+    var qWd = Quaternion(sample.qx, sample.qy, sample.qz, sample.qw).normalized();
 
-      final vMat = computeViewMatrix(
-        smoothed.heading,
-        smoothed.pitch,
-        smoothed.roll,
-      );
-      viewMatrix.value = vMat;
-      orientation.value = computeOrientationQuaternion(
-        smoothed.heading,
-        smoothed.pitch,
-        smoothed.roll,
-      );
-    });
+    // 2. Compensate screen rotation (e.g. ROTATION_180 portraitDown) in device frame
+    double devRotDeg = sample.screenRotationDeg;
+    if (isUpsideDown.value) {
+      devRotDeg += 180.0;
+    }
+    if (devRotDeg.abs() > 0.01) {
+      final half = -devRotDeg * math.pi / 360.0;
+      qWd = qWd * Quaternion(0.0, 0.0, math.sin(half), math.cos(half));
+    }
+
+    // 3. Apply magnetic declination (if magnetic north) + user trim in Earth ENU Z frame
+    final decl = sample.isTrueNorth ? 0.0 : magneticDeclination.value;
+    final totalYawDeg = decl + calibrationOffset.value;
+    if (totalYawDeg.abs() > 0.001) {
+      final half = -totalYawDeg * math.pi / 360.0;
+      qWd = Quaternion(0.0, 0.0, math.sin(half), math.cos(half)) * qWd;
+    }
+
+    _quatFilter.setTarget(qWd.normalized(), dtSec);
+    _hasNativeQuatSample = true;
+    isAvailable.value = true;
+    _wakeFrameLoop();
+
+    rawAccuracy.value = sample.accuracy;
+    compassAccuracy.value = parseAccuracy(sample.accuracy);
+  }
+
+  void _wakeFrameLoop() {
+    _samplePending = true;
+    final t = _vsyncTicker;
+    if (t != null && !t.isActive) {
+      _lastTickerElapsed = null;
+      t.start();
+    }
+  }
+
+  void _idleFrameLoop() {
+    final t = _vsyncTicker;
+    if (t != null && t.isActive) {
+      t.stop();
+      _lastTickerElapsed = null;
+    }
+  }
+
+  void _startFrameLoop() {
+    _vsyncTicker?.dispose();
+    _vsyncTicker = null;
+    _smoothTimer?.cancel();
+    _smoothTimer = null;
+    _lastTickerElapsed = null;
+    _samplePending = false;
+
+    if (!_isTestInstance) {
+      // On-demand vsync-aligned Ticker: wakes on sensor arrival, locks to 60/90/120Hz
+      // while moving, and idles cleanly once pose converges (zero idle Choreographer wakeups).
+      _vsyncTicker = Ticker((Duration elapsed) {
+        final double dtSec;
+        if (_lastTickerElapsed != null) {
+          dtSec = ((elapsed - _lastTickerElapsed!).inMicroseconds / 1e6)
+              .clamp(0.004, 0.08);
+        } else {
+          dtSec = 1.0 / 60.0;
+        }
+        _lastTickerElapsed = elapsed;
+        _onFrameTick(dtSec);
+      });
+      if (_hasNativeQuatSample || _hasHeadingSample || _hasAccelSample) {
+        _wakeFrameLoop();
+      }
+    } else {
+      _smoothTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+        _onFrameTick(0.016);
+      });
+    }
+  }
+
+  void _onFrameTick(double dtSec) {
+    final hadPending = _samplePending;
+    _samplePending = false;
+
+    if (_usingNativeQuaternion) {
+      if (!_hasNativeQuatSample) {
+        _idleFrameLoop();
+        return;
+      }
+      final qSmooth = _quatFilter.step(dtSec);
+      _emitFromQuaternion(qSmooth);
+      if (!hadPending && !_samplePending && _quatFilter.angularResidualDeg < 0.01) {
+        _idleFrameLoop();
+      }
+      return;
+    }
+
+    if (!_hasHeadingSample && !_hasAccelSample) {
+      _idleFrameLoop();
+      return;
+    }
+
+    final smoothed = _smoother.update(
+      rawHeading: _rawTargetHeading,
+      rawPitch: _rawTargetPitch,
+      rawRoll: _rawTargetRoll,
+      rawCompass3dPitch: _rawTargetC3dPitch,
+      rawCompass3dRoll: _rawTargetC3dRoll,
+      dt: dtSec,
+    );
+
+    final vMat = computeViewMatrix(
+      smoothed.heading,
+      smoothed.pitch,
+      smoothed.roll,
+    );
+    final quat = computeOrientationQuaternion(
+      smoothed.heading,
+      smoothed.pitch,
+      smoothed.roll,
+    );
+
+    _emitPoseSnapshot(
+      h: smoothed.heading,
+      p: smoothed.pitch,
+      r: smoothed.roll,
+      c3dH: smoothed.compass3dHeading,
+      c3dP: smoothed.compass3dPitch,
+      c3dR: smoothed.compass3dRoll,
+      vMat: vMat,
+      quat: quat,
+      hwQuat: false,
+    );
+
+    if (!hadPending && !_samplePending) {
+      final dH = SensorSmoother.shortestAngleDiff(_rawTargetHeading, smoothed.heading).abs();
+      final dP = (_rawTargetPitch - smoothed.pitch).abs();
+      final dR = (_rawTargetRoll - smoothed.roll).abs();
+      if (dH < 0.02 && dP < 0.02 && dR < 0.02) {
+        _idleFrameLoop();
+      }
+    }
+  }
+
+  /// Standard Hamilton quaternion vector rotation: q * [v, 0] * q⁻¹.
+  /// (Avoids vector_math's Quaternion.rotate() which applies conjugate(q) * v * q.)
+  static Vector3 _rotateVectorByQuat(Quaternion q, double vx, double vy, double vz) {
+    final qx = q.x, qy = q.y, qz = q.z, qw = q.w;
+    final cx = qy * vz - qz * vy + qw * vx;
+    final cy = qz * vx - qx * vz + qw * vy;
+    final cz = qx * vy - qy * vx + qw * vz;
+    return Vector3(
+      vx + 2.0 * (qy * cz - qz * cy),
+      vy + 2.0 * (qz * cx - qx * cz),
+      vz + 2.0 * (qx * cy - qy * cx),
+    );
+  }
+
+  /// Extracts camera view matrix and gimbal-lock-free HUD Euler readouts directly
+  /// from a device-to-world ENU unit quaternion [qWd].
+  static PoseSnapshot poseFromDeviceQuaternion(Quaternion qWd) {
+    final q = qWd.normalized();
+    // Device frame in world ENU:
+    //   Right   = q * (+1, 0, 0) * q⁻¹
+    //   Up      = q * ( 0,+1, 0) * q⁻¹
+    //   Forward = q * ( 0, 0,-1) * q⁻¹  (out the back camera)
+    final right = _rotateVectorByQuat(q, 1.0, 0.0, 0.0);
+    final up = _rotateVectorByQuat(q, 0.0, 1.0, 0.0);
+    final fwd = _rotateVectorByQuat(q, 0.0, 0.0, -1.0);
+
+    final vMat = Matrix3.zero();
+    vMat.setRow(0, right);
+    vMat.setRow(1, up);
+    vMat.setRow(2, fwd);
+
+    // Physical device tilt from horizontal (0° = flat face up, 90° = upright portrait)
+    // Screen normal is +Z_dev = -fwd.
+    final screenNormalZ = (-fwd.z).clamp(-1.0, 1.0);
+    final deviceTilt = math.acos(screenNormalZ) * 180.0 / math.pi;
+
+    // Camera optical elevation pitch (-90° nadir .. 0° horizon .. +90° zenith)
+    final pitchDeg = math.asin(fwd.z.clamp(-1.0, 1.0)) * 180.0 / math.pi;
+
+    // Smooth flat-to-upright compass heading (eliminates flat-phone singularity)
+    final tTilt = (deviceTilt / 45.0).clamp(0.0, 1.0);
+    final aimX = (1.0 - tTilt) * up.x + tTilt * fwd.x;
+    final aimY = (1.0 - tTilt) * up.y + tTilt * fwd.y;
+    final compassHeading = (math.atan2(aimX, aimY) * 180.0 / math.pi + 360.0) % 360.0;
+
+    // Camera boresight heading (blends cleanly near flat or zenith)
+    double camHeading;
+    final horizFwdLen = math.sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
+    if (deviceTilt < 15.0 || horizFwdLen < 0.08) {
+      camHeading = compassHeading;
+    } else {
+      final rawCamH = (math.atan2(fwd.x, fwd.y) * 180.0 / math.pi + 360.0) % 360.0;
+      if (deviceTilt < 35.0) {
+        final blend = (deviceTilt - 15.0) / 20.0;
+        final diff = SensorSmoother.shortestAngleDiff(rawCamH, compassHeading);
+        camHeading = (compassHeading + diff * blend + 360.0) % 360.0;
+      } else {
+        camHeading = rawCamH;
+      }
+    }
+
+    // Bank roll around optical axis (attenuated to 0 when flat on a table)
+    double rollDeg = 0.0;
+    if (deviceTilt > 5.0 && horizFwdLen > 0.08) {
+      final rawRoll = math.atan2(right.z, up.z) * 180.0 / math.pi;
+      final rollWeight = ((deviceTilt - 5.0) / 20.0).clamp(0.0, 1.0);
+      rollDeg = rawRoll * rollWeight;
+    }
+
+    final c3dPitch = deviceTilt.clamp(0.0, 90.0);
+    final c3dRoll = (rollDeg * (deviceTilt < 15.0 ? 0.0 : 1.0)).clamp(-60.0, 60.0);
+
+    return PoseSnapshot(
+      heading: camHeading,
+      pitch: pitchDeg,
+      roll: rollDeg,
+      compass3dHeading: compassHeading,
+      compass3dPitch: c3dPitch,
+      compass3dRoll: c3dRoll,
+      viewMatrix: vMat,
+      orientation: q,
+      isHardwareQuaternion: true,
+    );
+  }
+
+  void _emitFromQuaternion(Quaternion qWd) {
+    final snap = poseFromDeviceQuaternion(qWd);
+    _emitPoseSnapshot(
+      h: snap.heading,
+      p: snap.pitch,
+      r: snap.roll,
+      c3dH: snap.compass3dHeading,
+      c3dP: snap.compass3dPitch,
+      c3dR: snap.compass3dRoll,
+      vMat: snap.viewMatrix,
+      quat: snap.orientation,
+      hwQuat: true,
+    );
+  }
+
+  void _emitPoseSnapshot({
+    required double h,
+    required double p,
+    required double r,
+    required double c3dH,
+    required double c3dP,
+    required double c3dR,
+    required Matrix3 vMat,
+    required Quaternion quat,
+    required bool hwQuat,
+  }) {
+    final snap = PoseSnapshot(
+      heading: h,
+      pitch: p,
+      roll: r,
+      compass3dHeading: c3dH,
+      compass3dPitch: c3dP,
+      compass3dRoll: c3dR,
+      viewMatrix: vMat,
+      orientation: quat,
+      isHardwareQuaternion: hwQuat,
+    );
+    heading.value = h;
+    pitch.value = p;
+    roll.value = r;
+    compass3dPitch.value = c3dP;
+    compass3dRoll.value = c3dR;
+    viewMatrix.value = vMat;
+    orientation.value = quat;
+    // Emit atomic pose last so listeners see fully consistent individual fields too
+    pose.value = snap;
   }
 
   /// Construct right-handed orientation quaternion (det = +1).
@@ -854,14 +1444,21 @@ class SensorService {
 
   void _stopStreams() {
     isSensorActive.value = false;
+    _nativeRotSub?.cancel();
+    _nativeRotSub = null;
     _compassSub?.cancel();
     _compassSub = null;
     _accelSub?.cancel();
     _accelSub = null;
     _smoothTimer?.cancel();
     _smoothTimer = null;
+    _vsyncTicker?.dispose();
+    _vsyncTicker = null;
+    _lastTickerElapsed = null;
     _hasHeadingSample = false;
     _hasAccelSample = false;
     _hasAccelPrev = false;
+    _hasNativeQuatSample = false;
+    _usingNativeQuaternion = false;
   }
 }
