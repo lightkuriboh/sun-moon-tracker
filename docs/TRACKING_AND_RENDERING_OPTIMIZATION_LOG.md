@@ -104,3 +104,101 @@ This engineering log records the root-cause investigations, mathematical & syste
 ### Pass 1 Verification Summary
 - **Full automated suite (`./run_tests.sh`)**: 100% passing (C++ Core + C ABI tests, all Web PWA suites, `flutter analyze` 0 issues, 159/159 Flutter tests).
 - **Android Emulator (`Pixel_10a`, API 37.2 x86_64)**: Verified live `TYPE_ROTATION_VECTOR` streaming with Hanoi WMM-2025 declination (`-1.5°` → `358°` North / `178°` South), undistorted cover-fit camera preview, `Lens FOV: 60° Natural`, 3D Compass, and Virtual/Line 3D Milky Way rendering; visually caught and resolved viewport clipping, texture anisotropy, daylight contrast, and edge-disc/pointer overlap.
+
+---
+
+## Pass 2 — Ephemeris Singularity Fixes, Zero-Alloc GPU Buffers, Sensor Threading & UX Upgrades
+
+**Commits on `main`**: `fe33fd8`, `c48ce90`, `022a864`, `3a8be87`, `f980fb2`
+
+### 1. Singularity-Free 3D Lunar Parallax, Smooth Horizon Refraction & Sub-Minute Lunar Events (`fe33fd8`)
+
+#### Root Causes
+- **Equator & Meridian `NaN` lunar parallax bug**: `calculate_moon_position` in C++, Dart fallback, and Web JS computed `g = atan(tan(phi) / cos(H))` and divided by `sin(g)`. At the Equator (`lat = 0°`), `sin(g) = 0 → NaN`, breaking Moon coordinates and rise/set times completely.
+- **0.55° horizon refraction discontinuity**: `atmospheric_refraction` returned `0.0°` below `-1.0°` and abruptly jumped to `+0.55°` (`Saemundsson(-0.5°)`) at `-0.99°`, skipping straight across `-0.583°` (moonrise) and `-0.833°` (sunrise) with a non-physical step jump.
+- **Coarse lunar event times**: Lunar transit was quantized to the 30-minute sample grid (±15 min error), and moonrise/moonset used a single linear chord across 30-minute intervals.
+
+#### Technical Implementation
+- Replaced the singular `g`/`sin(g)` approximation with **exact 3D vector topocentric parallax** across C++ (`cpp_core/src/landscape_engine.cpp`), Dart (`mobile_app/lib/engine/engine_ffi.dart`), and Web JS (`web/js/engine/astronomy.js`):
+  ```
+  x_t = cos(δ)·cos(H) - (1/r)·cos(φ)
+  y_t = cos(δ)·sin(H)
+  z_t = sin(δ) - (1/r)·sin(φ)
+  topH = atan2(y_t, x_t),   topδ = atan2(z_t, hypot(x_t, y_t))
+  ```
+  Singularity-free everywhere on Earth (Equator, Poles, `H = ±90°`) and accurate even at lunar perigee.
+- Added a **continuous linear taper** for Saemundsson atmospheric refraction across `[-2.0°, -0.5°]` (`r(-0.5°) * (alt + 2.0) / 1.5`), preserving identical visible-sky refraction for `alt >= -0.5°` while eliminating the `0.55°` horizon step discontinuity.
+- Added **parabolic vertex refinement** for lunar transit and **6-step bisection refinement** (`< 0.5 min` precision) for moonrise/moonset across all three engines, plus Equator (`lat = 0°`), Polar (`lat = ±89.5°`), and refined moonrise altitude unit tests.
+
+---
+
+### 2. Native Background Sensor Thread, Magnetic Anomaly Detection & Zero-Alloc Pose Math (`c48ce90`)
+
+#### Technical Implementation
+- **Android (`MainActivity.kt`)**:
+  - Moved `Sensor.TYPE_ROTATION_VECTOR` and `Sensor.TYPE_MAGNETIC_FIELD` registration off the Android main UI thread onto a dedicated background `HandlerThread("StellarVistaSensorThread")` with **latest-sample coalescing** (`AtomicReference` + `AtomicBoolean` posting to main `Looper`) so 100Hz HAL events never stall UI frames or build up stale latency queues.
+  - Added **geomagnetic field-strength anomaly detection** (`|B| = sqrt(bx² + by² + bz²)`): Earth's field is `22–68 µT` worldwide; magnitudes outside `[16, 85] µT` downgrade accuracy to `UNRELIABLE` and outside `[20, 72] µT` cap accuracy at `LOW`, catching magnetic cases, metal tripod ballheads, and camera OIS distortion immediately even when Android HAL hasn't flagged it.
+  - Enhanced `getBackCameraIntrinsics` on multi-focal logical devices to pick the standard 1x focal length closest to `~63°` long-edge FOV instead of blindly indexing element `0`.
+- **Dart (`sensor_service.dart`)**:
+  - Inlined Hamilton quaternion-to-matrix basis extraction directly in `poseFromDeviceQuaternion` (computing `Right`, `Up`, `Forward` directly into column-major `Matrix3` with zero temporary `Vector3` allocations per frame) and guarded legacy scalar `ValueNotifier` writes with a `1e-4` delta threshold.
+
+---
+
+### 3. AR Painter Zero-Alloc Vertex Buffers, Directional Chevrons & Live Drag Trim (`022a864`)
+
+#### Technical Implementation
+- **Zero-Allocation Milky Way GPU Vertex Pipeline (`ar_camera_view.dart`)**:
+  - Replaced per-frame `Float64List`/`List<double>`/`Float32List.fromList` allocations in `_drawMilkyWayVirtual` with reusable static scratch buffers (`_mwCamX/Y/Z`, `_mwPosBuf`, `_mwUvBuf`, `_mwColorBuf`) passed via zero-copy `Float32List.sublistView` / `Int32List.sublistView`.
+  - Added explicit **`vertices.dispose()`** inside `try/finally` immediately after `canvas.drawVertices(...)`, eliminating 60–120fps native Skia/Impeller vertex buffer retention until GC.
+  - Hoisted remaining per-frame `Paint` allocations in `_drawTrajectory`, `_drawOffscreenPointer`, and `_drawMeteorShowers`.
+- **Visual & Interaction Polish**:
+  - Fixed constellation z-order so batched asterism lines draw **underneath** star glows, white star nodes, and constellation name pills.
+  - Added directional arrow chevrons to off-screen pointers (clamped cleanly inside viewport margins) and added a violet **`🌌 MW Core`** off-screen pointer whenever Sagittarius A* is above the horizon.
+  - Fixed 1-finger horizontal AR drag in live-sensor mode to smoothly call `SensorService().nudgeCalibration(...)` (persisting user heading trim after touch release, matching Web PWA), while keeping 2-axis manual pan when sensors are unavailable.
+
+---
+
+### 4. Photographer Quick-Jump Timeline Presets, Timelapse Speed & Lazy Scrubbing (`3a8be87`)
+
+#### Technical Implementation
+- **Quick-Jump Presets & Speed Cycle (`timeline_scrubber.dart`)**:
+  - Added 1-tap photographer preset chips parsed directly from daily `SolarTimesData` (`🌅 Sunrise`, `☀️ Noon`, `✨ Golden`, `🌇 Sunset`, `🌌 Dark`) with active proximity highlighting (±12 min) and a `1x` / `2x` / `4x` timelapse speed toggle (`5 / 10 / 20 min` per tick).
+- **Lazy Ephemeris Scrubbing (`main.dart`)**:
+  - Deduplicated identical-minute slider events and tracked epoch staleness keys (`_mwEpochKey`, `_constEpochKey`, `_meteorEpochKey`, `_cometEpochKey`) so high-frequency 24h scrubbing skips hidden layers/tabs and recomputes lazily on toggle or tab switch (>60% less per-frame CPU work while scrubbing).
+
+---
+
+### 5. Web PWA `Compass3D` Zero-Trig + Dirty-Check & `ARView` Off-Screen Pointers + Zoom (`f980fb2`)
+
+#### Technical Implementation
+- **`web/js/ar/compass_3d.js`**:
+  - Precomputed static unit-sphere horizon (`91` verts), altitude parallels (`30°`/`60°`), and compass ticks once at module load, added cached per-frame trig (`_ensureTrigCache`) and resize-cached radial gradients (`_rebuildGradients`), and added `>= 0.05°` pose dirty-checking in `setPose()` (0% CPU/GPU when stationary).
+- **`web/js/ar/ar_view.js`**:
+  - Added behind-camera-safe `drawOffscreenPointer` with directional arrow chevrons for Sun and Moon (parity with mobile).
+  - Added 2-finger pinch zoom and desktop mouse-wheel zoom (`setZoom`) coupled to hardware camera zoom constraints or virtual optical focal length (`getFocalLengthPixels`).
+  - Suppressed hourly trajectory pills colliding within `46px` of the active Sun/Moon disc, clamped Sun/Moon readout boxes inside the viewport, and cached the simulated sky vertical gradient on `resize()`.
+
+---
+
+### Pass 2 Verification Summary
+- **Full automated suite (`./run_tests.sh`)**: 100% passing — C++ Core & C ABI (including Equator/Polar lunar parallax & refined moonrise), all 11 Web PWA test suites (including `Compass3D` dirty-check, `ARView` off-screen pointers & zoom, and Equator lunar tests), `flutter analyze` (0 issues), and **160/160 Flutter tests**.
+- **Android Emulator (`Pixel_10a`, API 37.2 x86_64)**: Built debug APK with Pass 2 Kotlin/Dart changes, verified live AR Sky View with zero `logcat` errors, confirmed `☀️ Noon` 1-tap jump (jumping directly to `11:45`), `2x` timelapse control, constellation line-under-star z-order, and directional off-screen chevrons for `☀️ Sun`, `🌙 Moon`, and `🌌 MW Core`.
+
+---
+
+### Commit Index
+
+| Pass | Commit | Scope | Summary |
+|---|---|---|---|
+| 1 | `9f918e0` | Ephemeris | Full degree-12 NOAA WMM-2025 declination (C++/Dart/JS), ENU constellation centroids, Dart sun refraction |
+| 1 | `ede1e4b` | Sensors | Android `TYPE_ROTATION_VECTOR` & iOS `CMMotionManager` 3D quaternions, camera intrinsics, adaptive vsync SLERP |
+| 1 | `f1ad8c9` | Milky Way | 1:1 isotropic `3600×320` Milky Way panorama & cached `73×7` 3D spherical ribbon mesh |
+| 1 | `f4d879f` | Mobile | Natural `60°` lens FOV, cover-fit AR camera, zoom coupling, viewport clip, 3D Compass lifecycle & painter perf |
+| 1 | `5ab9a6e` | Web PWA | Natural `60°` FOV, `SkySphere` caching, tighter SLERP, `content-visibility: auto` & visibility-aware RAF |
+| Log | `7b44819` | Docs | Pass 1 technical engineering log |
+| 2 | `fe33fd8` | Ephemeris | Singularity-free 3D lunar parallax, smooth horizon refraction, parabolic transit & bisected moonrise/moonset |
+| 2 | `c48ce90` | Sensors | Android background sensor `HandlerThread`, magnetic anomaly detection, multi-focal 1x FOV, zero-alloc pose math |
+| 2 | `022a864` | Mobile AR | Zero-alloc reusable Milky Way GPU buffers + `vertices.dispose()`, directional chevrons, MW Core pointer, live drag trim |
+| 2 | `3a8be87` | Mobile UX | Quick-jump photographer timeline presets, timelapse speed selector & lazy ephemeris scrubbing |
+| 2 | `f980fb2` | Web PWA | Zero-trig dirty-checked `Compass3D`, behind-camera-safe AR off-screen pointers & pinch/wheel zoom |
+
