@@ -313,5 +313,152 @@ void main() {
     await tester.pump();
     expect(find.byType(ARCameraView), findsOneWidget);
   });
+
+  test('AROverlayPainter paints 3D Milky Way ribbon when core is behind camera and scales FOV with zoom', () async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 256, 64), Paint()..color = const Color(0xFF4C1D95));
+    final picture = recorder.endRecording();
+    final testImage = await picture.toImage(256, 64);
+
+    // Core is due South at +30° alt; plane arches up over East (+60°) and North (+30°).
+    // Camera looks due North (heading = 0°), so the Galactic Core is BEHIND the camera!
+    const mw = MilkyWayData(
+      corePosition: CelestialPosition(azimuth: 180, altitude: 30, distance: 26000, isAboveHorizon: true),
+      planePoints: [
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: '0°', azimuth: 180, altitude: 30, isAboveHorizon: true),
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: '90°', azimuth: 90, altitude: 60, isAboveHorizon: true),
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: '180°', azimuth: 0, altitude: -30, isAboveHorizon: false),
+        TrajectoryPointData(hour: 0, minute: 0, timeStr: '270°', azimuth: 270, altitude: -60, isAboveHorizon: false),
+      ],
+      isCoreAboveHorizon: true,
+    );
+    const sunPos = CelestialPosition(azimuth: 180.0, altitude: 25.0, distance: 1.0, isAboveHorizon: true);
+    const moonPos = CelestialPosition(azimuth: 10.0, altitude: 35.0, distance: 384400.0, isAboveHorizon: true);
+    const moonPhase = MoonPhaseData(phaseType: 0, name: "New Moon", illuminationFraction: 0, illuminationPercent: 0, ageDays: 0, daysToFullMoon: 14, daysToNewMoon: 0);
+
+    final painter1x = AROverlayPainter(
+      heading: 0.0,
+      pitch: 30.0,
+      roll: 0.0,
+      fovLong: 60.0,
+      zoom: 1.0,
+      sunPosition: sunPos,
+      moonPosition: moonPos,
+      moonPhase: moonPhase,
+      sunTrajectory: const [],
+      moonTrajectory: const [],
+      currentTimeStr: "23:00",
+      milkyWay: mw,
+      milkyWayMode: MilkyWayDisplayMode.virtual,
+      milkyWayOpacity: 0.8,
+      milkyWayImage: testImage,
+      showSun: true,
+      showMoon: true,
+      showGrid: true,
+      showMilkyWay: true,
+    );
+
+    final painter2x = AROverlayPainter(
+      heading: 0.0,
+      pitch: 30.0,
+      roll: 0.0,
+      fovLong: 60.0,
+      zoom: 2.0,
+      sunPosition: sunPos,
+      moonPosition: moonPos,
+      moonPhase: moonPhase,
+      sunTrajectory: const [],
+      moonTrajectory: const [],
+      currentTimeStr: "23:00",
+      milkyWay: mw,
+      milkyWayMode: MilkyWayDisplayMode.virtual,
+      milkyWayOpacity: 0.8,
+      milkyWayImage: testImage,
+      showSun: true,
+      showMoon: true,
+      showGrid: true,
+      showMilkyWay: true,
+    );
+
+    // Zoom change triggers repaint
+    expect(painter2x.shouldRepaint(painter1x), isTrue);
+
+    // Both paint cleanly without throwing even with Sun & MW Core directly behind camera
+    final rec = ui.PictureRecorder();
+    final c = Canvas(rec);
+    expect(() => painter1x.paint(c, const Size(400, 800)), returnsNormally);
+    expect(() => painter2x.paint(c, const Size(400, 800)), returnsNormally);
+  });
+
+  testWidgets('Compass3DView respects isActive lifecycle and Compass3DPainter implements shouldRepaint', (WidgetTester tester) async {
+    const sunPos = CelestialPosition(azimuth: 180.0, altitude: 45.0, distance: 1.0, isAboveHorizon: true);
+    const moonPos = CelestialPosition(azimuth: 120.0, altitude: 20.0, distance: 384400.0, isAboveHorizon: true);
+
+    final painterA = Compass3DPainter(
+      sunPosition: sunPos,
+      moonPosition: moonPos,
+      sunTrajectory: const [],
+      moonTrajectory: const [],
+      showSun: true,
+      showMoon: true,
+      heading: 45.0,
+      pitch: 20.0,
+      roll: 0.0,
+    );
+    final painterSame = Compass3DPainter(
+      sunPosition: sunPos,
+      moonPosition: moonPos,
+      sunTrajectory: const [],
+      moonTrajectory: const [],
+      showSun: true,
+      showMoon: true,
+      heading: 45.0,
+      pitch: 20.0,
+      roll: 0.0,
+    );
+    final painterDifferentHeading = Compass3DPainter(
+      sunPosition: sunPos,
+      moonPosition: moonPos,
+      sunTrajectory: const [],
+      moonTrajectory: const [],
+      showSun: true,
+      showMoon: true,
+      heading: 90.0,
+      pitch: 20.0,
+      roll: 0.0,
+    );
+
+    expect(painterA.shouldRepaint(painterSame), isFalse);
+    expect(painterA.shouldRepaint(painterDifferentHeading), isTrue);
+
+    bool active = false;
+    late StateSetter setParentState;
+    await tester.pumpWidget(
+      StatefulBuilder(
+        builder: (context, setState) {
+          setParentState = setState;
+          return MaterialApp(
+            home: Scaffold(
+              body: Compass3DView(
+                isActive: active,
+                sunPosition: sunPos,
+                moonPosition: moonPos,
+                sunTrajectory: const [],
+                moonTrajectory: const [],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    expect(find.byType(Compass3DView), findsOneWidget);
+
+    setParentState(() {
+      active = true;
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(Compass3DSphere), findsOneWidget);
+  });
 }
 

@@ -150,6 +150,14 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     final lat = _location.latitude;
     final lon = _location.longitude;
 
+    // Keep True North compass correction synced with NOAA WMM-2025 for active location/date
+    final declination = LandscapeEngineBridge.calculateMagneticDeclination(
+      lat: lat,
+      lon: lon,
+      date: _selectedDate,
+    );
+    SensorService().setMagneticDeclination(declination);
+
     _solarTimes = LandscapeEngineBridge.calculateSolarTimes(
       date: _selectedDate,
       utcOffset: offset,
@@ -772,6 +780,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                   currentMoonPos: _currentMoonPos,
                 ),
                 Compass3DView(
+                  isActive: _currentTabIndex == 2,
                   sunPosition: _currentSunPos,
                   moonPosition: _currentMoonPos,
                   sunTrajectory: _sunTrajectory,

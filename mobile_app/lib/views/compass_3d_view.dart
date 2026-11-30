@@ -1,8 +1,36 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/ephemeris_models.dart';
 import '../services/sensor_service.dart';
 import '../l10n/app_localizations.dart';
+
+/// Immutable pose value for [Compass3DSphere] repaints without widget rebuilds.
+class Compass3DPose {
+  final double heading;
+  final double pitch;
+  final double roll;
+
+  const Compass3DPose({
+    this.heading = 0.0,
+    this.pitch = 0.0,
+    this.roll = 0.0,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is Compass3DPose &&
+      (heading - other.heading).abs() < 1e-4 &&
+      (pitch - other.pitch).abs() < 1e-4 &&
+      (roll - other.roll).abs() < 1e-4;
+
+  @override
+  int get hashCode => Object.hash(
+        (heading * 100).round(),
+        (pitch * 100).round(),
+        (roll * 100).round(),
+      );
+}
 
 /// 3D Celestial Compass View.
 /// Displays an interactive 3D celestial sphere containing an inner horizontal compass disc.
@@ -10,6 +38,7 @@ import '../l10n/app_localizations.dart';
 /// When tilted, it smoothly transitions into a 3D celestial sphere that moves dynamically
 /// with device heading, pitch, and roll sensors (or manual touch dragging).
 class Compass3DView extends StatefulWidget {
+  final bool isActive;
   final CelestialPosition sunPosition;
   final CelestialPosition moonPosition;
   final List<TrajectoryPointData> sunTrajectory;
@@ -24,6 +53,7 @@ class Compass3DView extends StatefulWidget {
 
   const Compass3DView({
     super.key,
+    this.isActive = true,
     required this.sunPosition,
     required this.moonPosition,
     required this.sunTrajectory,
@@ -42,13 +72,12 @@ class Compass3DView extends StatefulWidget {
 }
 
 class _Compass3DViewState extends State<Compass3DView> with WidgetsBindingObserver {
-  // Filtered values (smoothed via low-pass EMA filter)
-  double _heading = 0.0;
-  double _pitch = 0.0;
-  double _roll = 0.0;
+  late final ValueNotifier<Compass3DPose> _poseNotifier;
 
   bool _isDragging = false;
   bool _followSensors = true;
+  bool _sensorsSubscribed = false;
+  bool _isAppPaused = false;
 
   VoidCallback? _sensorListener;
 
@@ -56,79 +85,123 @@ class _Compass3DViewState extends State<Compass3DView> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _initSensors();
+    final initial = SensorService().pose.value;
+    _poseNotifier = ValueNotifier<Compass3DPose>(
+      Compass3DPose(
+        heading: initial.compass3dHeading,
+        pitch: initial.compass3dPitch,
+        roll: initial.compass3dRoll,
+      ),
+    );
+    _syncSensorSubscription();
   }
 
-  void _initSensors() {
+  void _syncSensorSubscription() {
+    final shouldSubscribe = widget.isActive && _followSensors && !_isAppPaused;
     final sensorService = SensorService();
-    sensorService.start();
-    _heading = sensorService.heading.value;
-    _pitch = sensorService.compass3dPitch.value;
-    _roll = sensorService.compass3dRoll.value;
-    sensorService.ensurePermissions();
-    _sensorListener = () {
-      if (_followSensors && !_isDragging && mounted) {
-        setState(() {
-          _heading = sensorService.heading.value;
-          _pitch = sensorService.compass3dPitch.value;
-          _roll = sensorService.compass3dRoll.value;
-        });
+
+    if (shouldSubscribe && !_sensorsSubscribed) {
+      sensorService.start();
+      _applyPoseFromSensor(sensorService.pose.value, force: true);
+      _sensorListener ??= _onSensorPoseChanged;
+      sensorService.pose.addListener(_sensorListener!);
+      _sensorsSubscribed = true;
+      sensorService.ensurePermissions();
+    } else if (!shouldSubscribe && _sensorsSubscribed) {
+      if (_sensorListener != null) {
+        sensorService.pose.removeListener(_sensorListener!);
       }
-    };
-    sensorService.heading.addListener(_sensorListener!);
-    sensorService.compass3dPitch.addListener(_sensorListener!);
-    sensorService.compass3dRoll.addListener(_sensorListener!);
+      sensorService.stop();
+      _sensorsSubscribed = false;
+    }
+  }
+
+  void _onSensorPoseChanged() {
+    if (!_followSensors || _isDragging || !mounted || !widget.isActive) return;
+    _applyPoseFromSensor(SensorService().pose.value);
+  }
+
+  void _applyPoseFromSensor(PoseSnapshot snap, {bool force = false}) {
+    final prev = _poseNotifier.value;
+    double dH = (snap.compass3dHeading - prev.heading + 540.0) % 360.0 - 180.0;
+    if (force ||
+        dH.abs() >= 0.05 ||
+        (snap.compass3dPitch - prev.pitch).abs() >= 0.05 ||
+        (snap.compass3dRoll - prev.roll).abs() >= 0.05) {
+      _poseNotifier.value = Compass3DPose(
+        heading: snap.compass3dHeading,
+        pitch: snap.compass3dPitch,
+        roll: snap.compass3dRoll,
+      );
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant Compass3DView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      _syncSensorSubscription();
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _followSensors) {
-      final sensorService = SensorService();
-      _heading = sensorService.heading.value;
-      _pitch = sensorService.compass3dPitch.value;
-      _roll = sensorService.compass3dRoll.value;
-      sensorService.ensurePermissions();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _isAppPaused = true;
+      _syncSensorSubscription();
+    } else if (state == AppLifecycleState.resumed) {
+      _isAppPaused = false;
+      _syncSensorSubscription();
+      if (_sensorsSubscribed) {
+        final sensorService = SensorService();
+        _applyPoseFromSensor(sensorService.pose.value, force: true);
+        sensorService.ensurePermissions();
+      }
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (_sensorListener != null) {
+    if (_sensorsSubscribed) {
       final sensorService = SensorService();
-      sensorService.heading.removeListener(_sensorListener!);
-      sensorService.compass3dPitch.removeListener(_sensorListener!);
-      sensorService.compass3dRoll.removeListener(_sensorListener!);
+      if (_sensorListener != null) {
+        sensorService.pose.removeListener(_sensorListener!);
+      }
       sensorService.stop();
+      _sensorsSubscribed = false;
     }
+    _poseNotifier.dispose();
     super.dispose();
   }
 
   void _snapFlat() {
-    setState(() {
-      _followSensors = false;
-      _pitch = 0.0;
-      _roll = 0.0;
-    });
+    if (_followSensors) {
+      setState(() {
+        _followSensors = false;
+      });
+      _syncSensorSubscription();
+    }
+    final cur = _poseNotifier.value;
+    _poseNotifier.value = Compass3DPose(
+      heading: cur.heading,
+      pitch: 0.0,
+      roll: 0.0,
+    );
   }
 
   void _toggleSensorFollow() {
     setState(() {
       _followSensors = !_followSensors;
-      if (_followSensors) {
-        final sensorService = SensorService();
-        _heading = sensorService.heading.value;
-        _pitch = sensorService.compass3dPitch.value;
-        _roll = sensorService.compass3dRoll.value;
-        sensorService.ensurePermissions();
-      }
     });
+    _syncSensorSubscription();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isFlat = _pitch < 2.0;
 
     return Center(
       child: SingleChildScrollView(
@@ -153,15 +226,21 @@ class _Compass3DViewState extends State<Compass3DView> with WidgetsBindingObserv
               ],
             ),
             const SizedBox(height: 4),
-            Text(
-              isFlat
-                  ? "Flat Top-Down Compass Face (Phone Flat Face Up)"
-                  : "3D Celestial Sphere (Tilt: ${_pitch.toStringAsFixed(0)}° • Heading: ${_heading.toStringAsFixed(0)}°)",
-              style: TextStyle(
-                color: isFlat ? const Color(0xFF38BDF8) : Colors.white60,
-                fontSize: 12,
-                fontWeight: isFlat ? FontWeight.w600 : FontWeight.normal,
-              ),
+            ValueListenableBuilder<Compass3DPose>(
+              valueListenable: _poseNotifier,
+              builder: (context, pose, _) {
+                final isFlat = pose.pitch < 2.0;
+                return Text(
+                  isFlat
+                      ? "Flat Top-Down Compass Face (Phone Flat Face Up)"
+                      : "3D Celestial Sphere (Tilt: ${pose.pitch.toStringAsFixed(0)}° • Heading: ${pose.heading.toStringAsFixed(0)}°)",
+                  style: TextStyle(
+                    color: isFlat ? const Color(0xFF38BDF8) : Colors.white60,
+                    fontSize: 12,
+                    fontWeight: isFlat ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 12),
 
@@ -224,11 +303,16 @@ class _Compass3DViewState extends State<Compass3DView> with WidgetsBindingObserv
                   active: _followSensors,
                   onTap: _toggleSensorFollow,
                 ),
-                _buildActionButton(
-                  icon: Icons.stay_current_portrait_outlined,
-                  label: "Snap Flat",
-                  active: isFlat,
-                  onTap: _snapFlat,
+                ValueListenableBuilder<Compass3DPose>(
+                  valueListenable: _poseNotifier,
+                  builder: (context, pose, _) {
+                    return _buildActionButton(
+                      icon: Icons.stay_current_portrait_outlined,
+                      label: "Snap Flat",
+                      active: pose.pitch < 2.0,
+                      onTap: _snapFlat,
+                    );
+                  },
                 ),
                 ValueListenableBuilder<double>(
                   valueListenable: SensorService().calibrationOffset,
@@ -257,42 +341,45 @@ class _Compass3DViewState extends State<Compass3DView> with WidgetsBindingObserv
             ),
             const SizedBox(height: 16),
 
-            // 3D Spherical Compass Canvas with Pan Drag
+            // 3D Spherical Compass Canvas with Pan Drag (repaints directly via _poseNotifier)
             GestureDetector(
               onPanStart: (_) {
-                setState(() {
-                  _isDragging = true;
-                  _followSensors = false;
-                });
+                _isDragging = true;
+                if (_followSensors) {
+                  setState(() {
+                    _followSensors = false;
+                  });
+                  _syncSensorSubscription();
+                }
               },
               onPanUpdate: (details) {
-                setState(() {
-                  _heading = (_heading - details.delta.dx * 0.4 + 360.0) % 360.0;
-                  _pitch = (_pitch + details.delta.dy * 0.4).clamp(0.0, 90.0);
-                });
+                final cur = _poseNotifier.value;
+                _poseNotifier.value = Compass3DPose(
+                  heading: (cur.heading - details.delta.dx * 0.4 + 360.0) % 360.0,
+                  pitch: (cur.pitch + details.delta.dy * 0.4).clamp(0.0, 90.0),
+                  roll: cur.roll,
+                );
               },
               onPanEnd: (_) {
-                setState(() {
-                  _isDragging = false;
-                });
+                _isDragging = false;
               },
-              child: SizedBox(
-                width: 320,
-                height: 320,
-                child: Compass3DSphere(
-                  sunPosition: widget.sunPosition,
-                  moonPosition: widget.moonPosition,
-                  sunTrajectory: widget.sunTrajectory,
-                  moonTrajectory: widget.moonTrajectory,
-                  milkyWay: widget.milkyWay,
-                  constellations: widget.constellations,
-                  showSun: widget.showSun,
-                  showMoon: widget.showMoon,
-                  showMilkyWay: widget.showMilkyWay,
-                  showConstellations: widget.showConstellations,
-                  heading: _heading,
-                  pitch: _pitch,
-                  roll: _roll,
+              child: RepaintBoundary(
+                child: SizedBox(
+                  width: 320,
+                  height: 320,
+                  child: Compass3DSphere(
+                    sunPosition: widget.sunPosition,
+                    moonPosition: widget.moonPosition,
+                    sunTrajectory: widget.sunTrajectory,
+                    moonTrajectory: widget.moonTrajectory,
+                    milkyWay: widget.milkyWay,
+                    constellations: widget.constellations,
+                    showSun: widget.showSun,
+                    showMoon: widget.showMoon,
+                    showMilkyWay: widget.showMilkyWay,
+                    showConstellations: widget.showConstellations,
+                    poseListenable: _poseNotifier,
+                  ),
                 ),
               ),
             ),
@@ -709,6 +796,7 @@ class Compass3DSphere extends StatelessWidget {
   final double heading; // 0 = North, 90 = East, etc.
   final double pitch;   // 0 = flat face up (top-down), 90 = side profile
   final double roll;
+  final ValueListenable<Compass3DPose>? poseListenable;
   final bool isMini;    // For compact HUD display in AR mode
 
   const Compass3DSphere({
@@ -726,6 +814,7 @@ class Compass3DSphere extends StatelessWidget {
     this.heading = 0.0,
     this.pitch = 0.0,
     this.roll = 0.0,
+    this.poseListenable,
     this.isMini = false,
   });
 
@@ -746,9 +835,125 @@ class Compass3DSphere extends StatelessWidget {
         heading: heading,
         pitch: pitch,
         roll: roll,
+        poseListenable: poseListenable,
         isMini: isMini,
       ),
     );
+  }
+}
+
+/// Precomputed unit-sphere rings & tick vectors for zero-trig static geometry.
+class _CompassGeometry {
+  static final Float64List horizonXY = _buildRing(5);
+  static final Map<double, Float64List> gridParallels = {
+    60.0: _buildParallel(60.0, 10),
+    30.0: _buildParallel(30.0, 10),
+    -30.0: _buildParallel(-30.0, 10),
+  };
+  static final Float64List tickUnitXY = _buildRing(30);
+
+  static Float64List _buildRing(int stepDeg) {
+    final count = (360 ~/ stepDeg) + 1;
+    final out = Float64List(count * 2);
+    for (int i = 0; i < count; i++) {
+      final azR = (i * stepDeg) * math.pi / 180.0;
+      out[i * 2] = math.sin(azR);
+      out[i * 2 + 1] = math.cos(azR);
+    }
+    return out;
+  }
+
+  static Float64List _buildParallel(double altDeg, int stepDeg) {
+    final count = (360 ~/ stepDeg) + 1;
+    final out = Float64List(count * 3);
+    final altR = altDeg * math.pi / 180.0;
+    final cosAlt = math.cos(altR);
+    final sinAlt = math.sin(altR);
+    for (int i = 0; i < count; i++) {
+      final azR = (i * stepDeg) * math.pi / 180.0;
+      out[i * 3] = cosAlt * math.sin(azR);
+      out[i * 3 + 1] = cosAlt * math.cos(azR);
+      out[i * 3 + 2] = sinAlt;
+    }
+    return out;
+  }
+}
+
+/// Per-frame rotation coefficients so `_transformVec` executes zero `sin`/`cos` calls.
+class _FrameTransform {
+  final double cosH;
+  final double sinH;
+  final double cosP;
+  final double sinP;
+  final double cosR;
+  final double sinR;
+  final double pitchFactor;
+  final double pitchDeg;
+
+  _FrameTransform(double headingDeg, double pitchDeg, double rollDeg)
+      : cosH = math.cos(headingDeg * math.pi / 180.0),
+        sinH = math.sin(headingDeg * math.pi / 180.0),
+        cosP = math.cos(pitchDeg * math.pi / 180.0),
+        sinP = math.sin(pitchDeg * math.pi / 180.0),
+        cosR = math.cos(rollDeg * math.pi / 180.0),
+        sinR = math.sin(rollDeg * math.pi / 180.0),
+        pitchFactor = 0.15 * (pitchDeg / 90.0),
+        pitchDeg = pitchDeg;
+
+  _Point3D transform(double x0, double y0, double z0, Offset center, double radius) {
+    final x1 = x0 * cosH - y0 * sinH;
+    final y1 = x0 * sinH + y0 * cosH;
+    final z1 = z0;
+
+    final x2 = x1;
+    final y2 = y1 * cosP + z1 * sinP;
+    final z2 = -y1 * sinP + z1 * cosP;
+
+    final x3 = x2 * cosR - y2 * sinR;
+    final y3 = x2 * sinR + y2 * cosR;
+    final z3 = z2;
+
+    final pFactor = 1.0 / (1.0 + (1.0 - z3) * pitchFactor);
+    final sx = center.dx + x3 * radius * pFactor;
+    final sy = center.dy - y3 * radius * pFactor;
+    return _Point3D(sx, sy, z3);
+  }
+
+  _Point3D project(double az, double alt, Offset center, double radius) {
+    final azR = az * math.pi / 180.0;
+    final altR = alt * math.pi / 180.0;
+    final cosAlt = math.cos(altR);
+    return transform(
+      cosAlt * math.sin(azR),
+      cosAlt * math.cos(azR),
+      math.sin(altR),
+      center,
+      radius,
+    );
+  }
+}
+
+/// Bounded layout cache for repeated Compass 3D labels (cardinals, stars, bodies).
+class _CompassTextCache {
+  static const int _maxEntries = 128;
+  static final Map<String, TextPainter> _cache = <String, TextPainter>{};
+
+  static TextPainter get(
+    String key,
+    String text,
+    TextStyle style,
+  ) {
+    final existing = _cache[key];
+    if (existing != null) return existing;
+    if (_cache.length >= _maxEntries) {
+      _cache.clear();
+    }
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _cache[key] = tp;
+    return tp;
   }
 }
 
@@ -768,6 +973,7 @@ class Compass3DPainter extends CustomPainter {
   final double heading;
   final double pitch;
   final double roll;
+  final ValueListenable<Compass3DPose>? poseListenable;
   final bool isMini;
 
   Compass3DPainter({
@@ -784,82 +990,41 @@ class Compass3DPainter extends CustomPainter {
     required this.heading,
     required this.pitch,
     required this.roll,
+    this.poseListenable,
     this.isMini = false,
-  });
+  }) : super(repaint: poseListenable);
 
-  /// Converts spherical horizontal coordinates (Azimuth, Altitude) to 3D world vector (East, North, Up)
-  /// X = cos(alt) * sin(az) [East]
-  /// Y = cos(alt) * cos(az) [North]
-  /// Z = sin(alt)           [Zenith]
-  ///
-  /// Then transforms into screen space using heading, pitch, and roll:
-  /// - When pitch = 0 (phone flat face up): Top-down orthographic view of horizontal compass face.
-  /// - When pitch > 0: Smoothly tilts into 3D perspective sphere.
-  _Point3D _projectToScreen(
-    double az,
-    double alt,
-    Offset center,
-    double radius,
-  ) {
-    final azR = az * math.pi / 180.0;
-    final altR = alt * math.pi / 180.0;
-
-    final x0 = math.cos(altR) * math.sin(azR);
-    final y0 = math.cos(altR) * math.cos(azR);
-    final z0 = math.sin(altR);
-
-    return _transformVec(x0, y0, z0, center, radius);
-  }
-
-  _Point3D _transformVec(
-    double x0,
-    double y0,
-    double z0,
-    Offset center,
-    double radius,
-  ) {
-    // 1. Azimuth heading rotation around Z-axis (North aligns with heading)
-    final hR = heading * math.pi / 180.0;
-    final cosH = math.cos(hR);
-    final sinH = math.sin(hR);
-    final x1 = x0 * cosH - y0 * sinH;
-    final y1 = x0 * sinH + y0 * cosH;
-    final z1 = z0;
-
-    // 2. Pitch tilt around X-axis:
-    // When pitch = 0 (flat): camera looks from Zenith (+Z) down to origin (top-down view)
-    // As pitch increases toward 90°: camera tilts down to look from the side
-    final pR = pitch * math.pi / 180.0;
-    final cosP = math.cos(pR);
-    final sinP = math.sin(pR);
-
-    final x2 = x1;
-    final y2 = y1 * cosP + z1 * sinP;
-    final z2 = -y1 * sinP + z1 * cosP;
-
-    // 3. Roll rotation around line of sight
-    final rR = roll * math.pi / 180.0;
-    final cosR = math.cos(rR);
-    final sinR = math.sin(rR);
-
-    final x3 = x2 * cosR - y2 * sinR;
-    final y3 = x2 * sinR + y2 * cosR;
-    final z3 = z2;
-
-    // In top-down view (pitch = 0):
-    // Screen X = +x3 (East is right when heading=0)
-    // Screen Y = -y3 (North is up when heading=0)
-    // Depth = z3 (Zenith is closest, Nadir is deepest)
-    // Weak perspective factor d / (d - z3 * factor)
-    final pFactor = 1.0 / (1.0 + (1.0 - z3) * 0.15 * (pitch / 90.0));
-    final sx = center.dx + x3 * radius * pFactor;
-    final sy = center.dy - y3 * radius * pFactor;
-
-    return _Point3D(sx, sy, z3);
-  }
+  static final Paint _pillBgPaint = Paint()..color = const Color(0xCC0F172A);
+  static final Paint _pillBorderPaint = Paint()
+    ..color = const Color(0x6638BDF8)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 0.5;
+  static final Paint _tickPaint = Paint()
+    ..color = Colors.white38
+    ..strokeWidth = 1.0;
+  static final Paint _horizonFillPaint = Paint()
+    ..color = const Color(0xFF1E293B).withValues(alpha: 0.25)
+    ..style = PaintingStyle.fill;
+  static final Paint _northArrowPaint = Paint()
+    ..color = const Color(0xFFF43F5E).withValues(alpha: 0.65);
+  static final Paint _pivotPaint = Paint()..color = Colors.white70;
+  static final Paint _whiteStroke12 = Paint()
+    ..color = Colors.white
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.2;
+  static final Paint _whiteStroke15 = Paint()
+    ..color = Colors.white
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final activePose = poseListenable?.value;
+    final activeHeading = activePose?.heading ?? heading;
+    final activePitch = activePose?.pitch ?? pitch;
+    final activeRoll = activePose?.roll ?? roll;
+    final xf = _FrameTransform(activeHeading, activePitch, activeRoll);
+
     final center = Offset(size.width / 2, size.height / 2);
     final radius = math.min(size.width, size.height) * (isMini ? 0.44 : 0.42);
 
@@ -885,12 +1050,12 @@ class Compass3DPainter extends CustomPainter {
     );
 
     // 2. 3D Celestial Grid (Altitude Parallels & Meridians when tilted)
-    if (pitch > 4.0) {
-      _drawCelestialGrid(canvas, center, radius);
+    if (activePitch > 4.0) {
+      _drawCelestialGrid(canvas, center, radius, xf);
     }
 
     // 3. Horizontal Compass Disc at Altitude = 0°
-    _drawHorizontalCompassDisc(canvas, center, radius);
+    _drawHorizontalCompassDisc(canvas, center, radius, xf);
 
     // 4. Sun Trajectory Line & Footprint Drop Lines
     if (showSun && sunTrajectory.isNotEmpty) {
@@ -900,6 +1065,7 @@ class Compass3DPainter extends CustomPainter {
         center: center,
         radius: radius,
         color: const Color(0xFFFFB703),
+        xf: xf,
       );
     }
 
@@ -911,6 +1077,7 @@ class Compass3DPainter extends CustomPainter {
         center: center,
         radius: radius,
         color: const Color(0xFF38BDF8),
+        xf: xf,
       );
     }
 
@@ -924,6 +1091,7 @@ class Compass3DPainter extends CustomPainter {
         color: const Color(0xFFFFB703),
         label: "Sun",
         isSun: true,
+        xf: xf,
       );
     }
 
@@ -937,6 +1105,7 @@ class Compass3DPainter extends CustomPainter {
         color: const Color(0xFF38BDF8),
         label: "Moon",
         isSun: false,
+        xf: xf,
       );
     }
 
@@ -947,6 +1116,7 @@ class Compass3DPainter extends CustomPainter {
         center: center,
         radius: radius,
         milkyWay: milkyWay!,
+        xf: xf,
       );
     }
 
@@ -957,15 +1127,12 @@ class Compass3DPainter extends CustomPainter {
         center: center,
         radius: radius,
         constellations: constellations!,
+        xf: xf,
       );
     }
 
     // 10. Sphere Center Pivot Marker
-    canvas.drawCircle(
-      center,
-      isMini ? 2.5 : 3.5,
-      Paint()..color = Colors.white70,
-    );
+    canvas.drawCircle(center, isMini ? 2.5 : 3.5, _pivotPaint);
   }
 
   void _drawConstellations({
@@ -973,6 +1140,7 @@ class Compass3DPainter extends CustomPainter {
     required Offset center,
     required double radius,
     required List<ConstellationData> constellations,
+    required _FrameTransform xf,
   }) {
     final linePaint = Paint()
       ..color = const Color(0x997DD3FC)
@@ -987,10 +1155,12 @@ class Compass3DPainter extends CustomPainter {
       ..color = const Color(0x6638BDF8)
       ..style = PaintingStyle.fill;
 
+    final activePitch = xf.pitchDeg;
+
     for (final c in constellations) {
       final projectedStars = <_Point3D>[];
       for (final star in c.stars) {
-        projectedStars.add(_projectToScreen(star.azimuth, star.altitude, center, radius));
+        projectedStars.add(xf.project(star.azimuth, star.altitude, center, radius));
       }
 
       // Draw stick figure lines
@@ -1001,7 +1171,7 @@ class Compass3DPainter extends CustomPainter {
           if (iA < projectedStars.length && iB < projectedStars.length) {
             final pA = projectedStars[iA];
             final pB = projectedStars[iB];
-            if (!pA.isBehind || !pB.isBehind || pitch < 10.0) {
+            if (!pA.isBehind || !pB.isBehind || activePitch < 10.0) {
               canvas.drawLine(Offset(pA.x, pA.y), Offset(pB.x, pB.y), linePaint);
             }
           }
@@ -1012,7 +1182,7 @@ class Compass3DPainter extends CustomPainter {
       for (int i = 0; i < c.stars.length; i++) {
         final star = c.stars[i];
         final p = projectedStars[i];
-        if (p.isBehind && pitch > 15.0) continue;
+        if (p.isBehind && activePitch > 15.0) continue;
 
         final nodeRadius = isMini
             ? 1.2
@@ -1025,40 +1195,28 @@ class Compass3DPainter extends CustomPainter {
       }
 
       // Draw constellation label if not mini
-      if (!isMini && (c.isAnyStarAboveHorizon || pitch < 10.0)) {
-        final centerP = _projectToScreen(c.centerAzimuth, c.centerAltitude, center, radius);
-        if (!centerP.isBehind || pitch < 15.0) {
-          final tp = TextPainter(
-            text: TextSpan(
-              text: "✨ ${c.name}",
-              style: const TextStyle(
-                color: Color(0xFFBAE6FD),
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                shadows: [
-                  Shadow(color: Colors.black, blurRadius: 4),
-                ],
-              ),
+      if (!isMini && (c.isAnyStarAboveHorizon || activePitch < 10.0)) {
+        final centerP = xf.project(c.centerAzimuth, c.centerAltitude, center, radius);
+        if (!centerP.isBehind || activePitch < 15.0) {
+          final tp = _CompassTextCache.get(
+            'const_${c.id}',
+            "✨ ${c.name}",
+            const TextStyle(
+              color: Color(0xFFBAE6FD),
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              shadows: [Shadow(color: Colors.black, blurRadius: 4)],
             ),
-            textDirection: TextDirection.ltr,
-          )..layout();
+          );
 
           final pillRect = Rect.fromCenter(
             center: Offset(centerP.x, centerP.y - 12),
             width: tp.width + 8,
             height: tp.height + 4,
           );
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(pillRect, const Radius.circular(4)),
-            Paint()..color = const Color(0xCC0F172A),
-          );
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(pillRect, const Radius.circular(4)),
-            Paint()
-              ..color = const Color(0x6638BDF8)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 0.5,
-          );
+          final rrect = RRect.fromRectAndRadius(pillRect, const Radius.circular(4));
+          canvas.drawRRect(rrect, _pillBgPaint);
+          canvas.drawRRect(rrect, _pillBorderPaint);
           tp.paint(canvas, Offset(pillRect.left + 4, pillRect.top + 2));
         }
       }
@@ -1070,6 +1228,7 @@ class Compass3DPainter extends CustomPainter {
     required Offset center,
     required double radius,
     required MilkyWayData milkyWay,
+    required _FrameTransform xf,
   }) {
     // 1. Galactic Plane Arch (Stellar nebula ribbon)
     if (milkyWay.planePoints.isNotEmpty) {
@@ -1079,7 +1238,7 @@ class Compass3DPainter extends CustomPainter {
       bool startedBelow = false;
 
       for (final pt in milkyWay.planePoints) {
-        final screenPt = _projectToScreen(pt.azimuth, pt.altitude, center, radius);
+        final screenPt = xf.project(pt.azimuth, pt.altitude, center, radius);
         if (pt.isAboveHorizon) {
           if (!startedAbove) {
             abovePath.moveTo(screenPt.x, screenPt.y);
@@ -1129,8 +1288,8 @@ class Compass3DPainter extends CustomPainter {
 
     // 2. Galactic Center (Sagittarius A*) Core
     final core = milkyWay.corePosition;
-    final corePt = _projectToScreen(core.azimuth, core.altitude, center, radius);
-    final footPt = _projectToScreen(core.azimuth, 0.0, center, radius);
+    final corePt = xf.project(core.azimuth, core.altitude, center, radius);
+    final footPt = xf.project(core.azimuth, 0.0, center, radius);
     const coreColor = Color(0xFFC084FC);
 
     // Ray line from center to core
@@ -1177,44 +1336,37 @@ class Compass3DPainter extends CustomPainter {
       Paint()..color = core.isAboveHorizon ? const Color(0xFFE9D5FF) : const Color(0xFF9333EA),
     );
 
-    canvas.drawCircle(
-      Offset(corePt.x, corePt.y),
-      coreRadius,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
+    canvas.drawCircle(Offset(corePt.x, corePt.y), coreRadius, _whiteStroke12);
 
     if (!isMini) {
-      final labelText = "🌌 MW Core (${core.altitude >= 0 ? "+" : ""}${core.altitude.toStringAsFixed(0)}°)";
-      final tp = TextPainter(
-        text: TextSpan(
-          text: labelText,
-          style: const TextStyle(
-            color: Color(0xFFE9D5FF),
-            fontWeight: FontWeight.bold,
-            fontSize: 10,
-            shadows: [Shadow(color: Colors.black, blurRadius: 4)],
-          ),
+      final altInt = core.altitude.toStringAsFixed(0);
+      final labelText = "🌌 MW Core (${core.altitude >= 0 ? "+" : ""}$altInt°)";
+      final tp = _CompassTextCache.get(
+        'mw_$altInt',
+        labelText,
+        const TextStyle(
+          color: Color(0xFFE9D5FF),
+          fontWeight: FontWeight.bold,
+          fontSize: 10,
+          shadows: [Shadow(color: Colors.black, blurRadius: 4)],
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+      );
 
       tp.paint(canvas, Offset(corePt.x + coreRadius + 4, corePt.y - tp.height / 2));
     }
   }
 
-  void _drawCelestialGrid(Canvas canvas, Offset center, double radius) {
-    // Altitude parallels: +30°, +60° above horizon and -30° below horizon
-    for (final alt in [60.0, 30.0, -30.0]) {
+  void _drawCelestialGrid(Canvas canvas, Offset center, double radius, _FrameTransform xf) {
+    // Altitude parallels: +60°, +30° above horizon and -30° below horizon (zero trig per frame)
+    for (final entry in _CompassGeometry.gridParallels.entries) {
+      final alt = entry.key;
+      final pts = entry.value;
       final path = Path();
-      bool first = true;
-      for (double az = 0; az <= 360; az += 10) {
-        final pt = _projectToScreen(az, alt, center, radius);
-        if (first) {
+      final count = pts.length ~/ 3;
+      for (int i = 0; i < count; i++) {
+        final pt = xf.transform(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2], center, radius);
+        if (i == 0) {
           path.moveTo(pt.x, pt.y);
-          first = false;
         } else {
           path.lineTo(pt.x, pt.y);
         }
@@ -1229,8 +1381,8 @@ class Compass3DPainter extends CustomPainter {
     }
 
     // Polar Axis: Zenith (Alt +90°) to Nadir (Alt -90°)
-    final zenithPt = _projectToScreen(0, 90, center, radius);
-    final nadirPt = _projectToScreen(0, -90, center, radius);
+    final zenithPt = xf.transform(0.0, 0.0, 1.0, center, radius);
+    final nadirPt = xf.transform(0.0, 0.0, -1.0, center, radius);
     canvas.drawLine(
       Offset(zenithPt.x, zenithPt.y),
       Offset(nadirPt.x, nadirPt.y),
@@ -1240,27 +1392,22 @@ class Compass3DPainter extends CustomPainter {
     );
   }
 
-  void _drawHorizontalCompassDisc(Canvas canvas, Offset center, double radius) {
-    // The horizon disc is the circle at alt = 0°
+  void _drawHorizontalCompassDisc(Canvas canvas, Offset center, double radius, _FrameTransform xf) {
+    // The horizon disc is the circle at alt = 0° (precomputed unit vectors)
+    final ring = _CompassGeometry.horizonXY;
+    final ringCount = ring.length ~/ 2;
     final horizonPath = Path();
-    bool first = true;
-    for (double az = 0; az <= 360; az += 5) {
-      final pt = _projectToScreen(az, 0.0, center, radius);
-      if (first) {
+    for (int i = 0; i < ringCount; i++) {
+      final pt = xf.transform(ring[i * 2], ring[i * 2 + 1], 0.0, center, radius);
+      if (i == 0) {
         horizonPath.moveTo(pt.x, pt.y);
-        first = false;
       } else {
         horizonPath.lineTo(pt.x, pt.y);
       }
     }
 
     // Disc fill
-    canvas.drawPath(
-      horizonPath,
-      Paint()
-        ..color = const Color(0xFF1E293B).withValues(alpha: 0.25)
-        ..style = PaintingStyle.fill,
-    );
+    canvas.drawPath(horizonPath, _horizonFillPaint);
 
     // Horizon boundary rim
     canvas.drawPath(
@@ -1272,46 +1419,43 @@ class Compass3DPainter extends CustomPainter {
     );
 
     // Degree tick marks on the horizon ring (every 30 degrees)
-    for (double az = 0; az < 360; az += 30) {
-      final inner = _projectToScreen(az, 0.0, center, radius * 0.94);
-      final outer = _projectToScreen(az, 0.0, center, radius);
-      canvas.drawLine(
-        Offset(inner.x, inner.y),
-        Offset(outer.x, outer.y),
-        Paint()
-          ..color = Colors.white38
-          ..strokeWidth = 1.0,
-      );
+    final ticks = _CompassGeometry.tickUnitXY;
+    final tickCount = (ticks.length ~/ 2) - 1;
+    final innerR = radius * 0.94;
+    for (int i = 0; i < tickCount; i++) {
+      final ux = ticks[i * 2];
+      final uy = ticks[i * 2 + 1];
+      final inner = xf.transform(ux, uy, 0.0, center, innerR);
+      final outer = xf.transform(ux, uy, 0.0, center, radius);
+      canvas.drawLine(Offset(inner.x, inner.y), Offset(outer.x, outer.y), _tickPaint);
     }
 
     // Cardinal Points (N, E, S, W) and Intercardinals
-    final cardinals = [
-      {'l': 'N', 'az': 0.0, 'c': const Color(0xFFF43F5E), 'major': true},
-      {'l': 'E', 'az': 90.0, 'c': const Color(0xFF38BDF8), 'major': true},
-      {'l': 'S', 'az': 180.0, 'c': const Color(0xFFFFB703), 'major': true},
-      {'l': 'W', 'az': 270.0, 'c': const Color(0xFF38BDF8), 'major': true},
-      if (!isMini) ...[
-        {'l': 'NE', 'az': 45.0, 'c': Colors.white54, 'major': false},
-        {'l': 'SE', 'az': 135.0, 'c': Colors.white54, 'major': false},
-        {'l': 'SW', 'az': 225.0, 'c': Colors.white54, 'major': false},
-        {'l': 'NW', 'az': 315.0, 'c': Colors.white54, 'major': false},
-      ],
+    const cardinals = [
+      ('N', 0.0, Color(0xFFF43F5E), true),
+      ('E', 90.0, Color(0xFF38BDF8), true),
+      ('S', 180.0, Color(0xFFFFB703), true),
+      ('W', 270.0, Color(0xFF38BDF8), true),
+      ('NE', 45.0, Colors.white54, false),
+      ('SE', 135.0, Colors.white54, false),
+      ('SW', 225.0, Colors.white54, false),
+      ('NW', 315.0, Colors.white54, false),
     ];
 
     for (final cd in cardinals) {
-      final az = cd['az'] as double;
-      final label = cd['l'] as String;
-      final color = cd['c'] as Color;
-      final isMajor = cd['major'] as bool;
+      final label = cd.$1;
+      final az = cd.$2;
+      final color = cd.$3;
+      final isMajor = cd.$4;
+      if (isMini && !isMajor) continue;
 
-      // Position slightly inside or right on the rim
-      final p = _projectToScreen(az, 0.0, center, radius * (isMajor ? 0.85 : 0.88));
+      final p = xf.project(az, 0.0, center, radius * (isMajor ? 0.85 : 0.88));
 
       // Draw North indicator needle/arrow
       if (label == 'N') {
-        final arrowTip = _projectToScreen(0.0, 0.0, center, radius * 0.98);
-        final arrowBaseL = _projectToScreen(350.0, 0.0, center, radius * 0.72);
-        final arrowBaseR = _projectToScreen(10.0, 0.0, center, radius * 0.72);
+        final arrowTip = xf.project(0.0, 0.0, center, radius * 0.98);
+        final arrowBaseL = xf.project(350.0, 0.0, center, radius * 0.72);
+        final arrowBaseR = xf.project(10.0, 0.0, center, radius * 0.72);
 
         final arrowPath = Path()
           ..moveTo(arrowTip.x, arrowTip.y)
@@ -1320,24 +1464,19 @@ class Compass3DPainter extends CustomPainter {
           ..lineTo(arrowBaseR.x, arrowBaseR.y)
           ..close();
 
-        canvas.drawPath(
-          arrowPath,
-          Paint()..color = const Color(0xFFF43F5E).withValues(alpha: 0.65),
-        );
+        canvas.drawPath(arrowPath, _northArrowPaint);
       }
 
       final fontSize = isMini ? (isMajor ? 9.0 : 7.0) : (isMajor ? 13.0 : 9.0);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: label,
-          style: TextStyle(
-            color: color,
-            fontWeight: isMajor ? FontWeight.bold : FontWeight.w500,
-            fontSize: fontSize,
-          ),
+      final tp = _CompassTextCache.get(
+        'card_${isMini ? "m" : "f"}_$label',
+        label,
+        TextStyle(
+          color: color,
+          fontWeight: isMajor ? FontWeight.bold : FontWeight.w500,
+          fontSize: fontSize,
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+      );
 
       tp.paint(canvas, Offset(p.x - tp.width / 2, p.y - tp.height / 2));
     }
@@ -1349,6 +1488,7 @@ class Compass3DPainter extends CustomPainter {
     required Offset center,
     required double radius,
     required Color color,
+    required _FrameTransform xf,
   }) {
     final abovePath = Path();
     final belowPath = Path();
@@ -1356,7 +1496,7 @@ class Compass3DPainter extends CustomPainter {
     bool startedBelow = false;
 
     for (final pt in trajectory) {
-      final screenPt = _projectToScreen(pt.azimuth, pt.altitude, center, radius);
+      final screenPt = xf.project(pt.azimuth, pt.altitude, center, radius);
 
       if (pt.isAboveHorizon) {
         if (!startedAbove) {
@@ -1404,12 +1544,13 @@ class Compass3DPainter extends CustomPainter {
     required Color color,
     required String label,
     required bool isSun,
+    required _FrameTransform xf,
   }) {
     // 3D position of celestial body on sphere
-    final bodyPt = _projectToScreen(pos.azimuth, pos.altitude, center, radius);
+    final bodyPt = xf.project(pos.azimuth, pos.altitude, center, radius);
 
     // Footprint on horizontal compass plate (altitude = 0°)
-    final footPt = _projectToScreen(pos.azimuth, 0.0, center, radius);
+    final footPt = xf.project(pos.azimuth, 0.0, center, radius);
 
     // 1. Sun/Moon Ray Line: from center of sphere to celestial position
     canvas.drawLine(
@@ -1457,32 +1598,22 @@ class Compass3DPainter extends CustomPainter {
       bodyRadius,
       Paint()..color = pos.isAboveHorizon ? color : color.withValues(alpha: 0.4),
     );
-    canvas.drawCircle(
-      Offset(bodyPt.x, bodyPt.y),
-      bodyRadius,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
+    canvas.drawCircle(Offset(bodyPt.x, bodyPt.y), bodyRadius, _whiteStroke15);
 
     // 4. Label text (non-mini mode)
     if (!isMini) {
-      final labelText = "$label (${pos.altitude >= 0 ? "+" : ""}${pos.altitude.toStringAsFixed(0)}°)";
-      final tp = TextPainter(
-        text: TextSpan(
-          text: labelText,
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.bold,
-            fontSize: 10,
-            shadows: const [
-              Shadow(color: Colors.black, blurRadius: 4),
-            ],
-          ),
+      final altInt = pos.altitude.toStringAsFixed(0);
+      final labelText = "$label (${pos.altitude >= 0 ? "+" : ""}$altInt°)";
+      final tp = _CompassTextCache.get(
+        'body_${label}_$altInt',
+        labelText,
+        TextStyle(
+          color: color,
+          fontWeight: FontWeight.bold,
+          fontSize: 10,
+          shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+      );
 
       tp.paint(
         canvas,
@@ -1492,7 +1623,28 @@ class Compass3DPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant Compass3DPainter oldDelegate) => true;
+  bool shouldRepaint(covariant Compass3DPainter oldDelegate) {
+    if (poseListenable != oldDelegate.poseListenable) return true;
+    if (poseListenable == null &&
+        (heading != oldDelegate.heading ||
+            pitch != oldDelegate.pitch ||
+            roll != oldDelegate.roll)) {
+      return true;
+    }
+    return showSun != oldDelegate.showSun ||
+        showMoon != oldDelegate.showMoon ||
+        showMilkyWay != oldDelegate.showMilkyWay ||
+        showConstellations != oldDelegate.showConstellations ||
+        isMini != oldDelegate.isMini ||
+        sunPosition.azimuth != oldDelegate.sunPosition.azimuth ||
+        sunPosition.altitude != oldDelegate.sunPosition.altitude ||
+        moonPosition.azimuth != oldDelegate.moonPosition.azimuth ||
+        moonPosition.altitude != oldDelegate.moonPosition.altitude ||
+        !identical(milkyWay, oldDelegate.milkyWay) ||
+        !identical(sunTrajectory, oldDelegate.sunTrajectory) ||
+        !identical(moonTrajectory, oldDelegate.moonTrajectory) ||
+        !identical(constellations, oldDelegate.constellations);
+  }
 }
 
 class _Point3D {

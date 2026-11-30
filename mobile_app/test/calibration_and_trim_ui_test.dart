@@ -405,7 +405,7 @@ void main() {
       expect(find.textContaining('🎯 Align to Sun'), findsNothing);
     });
 
-    testWidgets('AR Camera trim panel displays Wide FOV slider defaulting to 80° (Widest)', (WidgetTester tester) async {
+    testWidgets('AR Camera trim panel displays Lens FOV slider defaulting to 60° (Natural)', (WidgetTester tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -427,9 +427,9 @@ void main() {
       await tester.tap(trimIconFinder);
       await tester.pump();
 
-      // Verify Wide FOV is displayed with 80° and "Widest" badge by default
-      expect(find.text('Wide FOV: 80°'), findsOneWidget);
-      expect(find.text('Widest'), findsOneWidget);
+      // Verify natural Lens FOV is displayed with 60° and "Natural" badge by default
+      expect(find.text('Lens FOV: 60°'), findsOneWidget);
+      expect(find.text('Natural'), findsOneWidget);
 
       // Locate Slider and drag to adjust FOV
       final sliderFinder = find.byType(Slider);
@@ -438,8 +438,8 @@ void main() {
       await tester.pump();
 
       // Verify FOV value changed
-      expect(find.text('Wide FOV: 80°'), findsNothing);
-      expect(find.textContaining('Wide FOV:'), findsOneWidget);
+      expect(find.text('Lens FOV: 60°'), findsNothing);
+      expect(find.textContaining('Lens FOV:'), findsOneWidget);
     });
   });
 }
