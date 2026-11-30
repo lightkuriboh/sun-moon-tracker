@@ -80,6 +80,57 @@ void main() {
       expect(service.cardinalMarkers.length, equals(8));
       expect(service.compassTicks.length, greaterThan(70));
     });
+
+    test('builds and caches 3D spherical MilkyWayRibbonMesh with smooth horizon fade', () {
+      final service = SkySphereService();
+      const mw = MilkyWayData(
+        corePosition: CelestialPosition(
+          azimuth: 180.0,
+          altitude: 30.0,
+          distance: 26000.0,
+          isAboveHorizon: true,
+        ),
+        planePoints: [
+          TrajectoryPointData(hour: 0, minute: 0, timeStr: '0°', azimuth: 180.0, altitude: 30.0, isAboveHorizon: true),
+          TrajectoryPointData(hour: 0, minute: 0, timeStr: '90°', azimuth: 90.0, altitude: 20.0, isAboveHorizon: true),
+          TrajectoryPointData(hour: 0, minute: 0, timeStr: '180°', azimuth: 0.0, altitude: -30.0, isAboveHorizon: false),
+          TrajectoryPointData(hour: 0, minute: 0, timeStr: '270°', azimuth: 270.0, altitude: -20.0, isAboveHorizon: false),
+        ],
+        isCoreAboveHorizon: true,
+      );
+
+      final mesh = service.getMilkyWayMesh(mw);
+      expect(mesh.cols, greaterThanOrEqualTo(37));
+      expect(mesh.rows, greaterThanOrEqualTo(3));
+
+      // Verify caching returns exact same instance for unchanged MilkyWayData
+      expect(identical(mesh, service.getMilkyWayMesh(mw)), isTrue);
+
+      // Verify vertices are unit vectors and horizon fade smoothly attenuates below horizon
+      bool sawHighHorizonFade = false;
+      bool sawAttenuatedBelowHorizon = false;
+      final totalVerts = mesh.cols * mesh.rows;
+      for (int i = 0; i < totalVerts; i++) {
+        final x = mesh.enuX[i];
+        final y = mesh.enuY[i];
+        final z = mesh.enuZ[i];
+        final norm = x * x + y * y + z * z;
+        expect((norm - 1.0).abs(), lessThan(1e-4));
+        if (z > 0.25 && mesh.horizonFade[i] > 0.99) sawHighHorizonFade = true;
+        if (z < -0.25 && mesh.horizonFade[i] <= 0.15) sawAttenuatedBelowHorizon = true;
+      }
+      expect(sawHighHorizonFade, isTrue);
+      expect(sawAttenuatedBelowHorizon, isTrue);
+
+      // Mid-longitude (u = 0.5) at mid-latitude should match Galactic Core direction
+      final coreLon = mesh.cols ~/ 2;
+      final midLat = mesh.rows ~/ 2;
+      final coreIdx = coreLon * mesh.rows + midLat;
+      final expectedCore = SkySphereService.sphericalToENU(180.0, 30.0);
+      expect((mesh.enuX[coreIdx] - expectedCore.x).abs(), lessThan(0.02));
+      expect((mesh.enuY[coreIdx] - expectedCore.y).abs(), lessThan(0.02));
+      expect((mesh.enuZ[coreIdx] - expectedCore.z).abs(), lessThan(0.02));
+    });
   });
 
   group('FrustumClipper3D Tests', () {

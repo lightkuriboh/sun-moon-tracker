@@ -1,6 +1,167 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:vector_math/vector_math_64.dart';
 import '../models/ephemeris_models.dart';
+
+/// Cached 3D spherical ribbon mesh for rendering the 360° Milky Way galactic band
+/// accurately across the celestial sphere with zero per-frame trigonometry.
+class MilkyWayRibbonMesh {
+  final int cols; // lonSteps + 1 (e.g. 61 for 6° steps covering -180°..+180°)
+  final int rows; // latBands.length (e.g. 5 for -18°, -9°, 0°, +9°, +18°)
+  final Float32List enuX;
+  final Float32List enuY;
+  final Float32List enuZ;
+  final Float32List uNorm;
+  final Float32List vNorm;
+  final Float32List horizonFade;
+  final Vector3 coreENU;
+  final List<Vector3> planeCurveENU;
+
+  const MilkyWayRibbonMesh({
+    required this.cols,
+    required this.rows,
+    required this.enuX,
+    required this.enuY,
+    required this.enuZ,
+    required this.uNorm,
+    required this.vNorm,
+    required this.horizonFade,
+    required this.coreENU,
+    required this.planeCurveENU,
+  });
+
+  /// Builds a full 360° spherical ribbon mesh around the Galactic Equator
+  /// from [mw] using an orthonormal Galactic-to-ENU basis (g0, g90, nG).
+  /// Matches the 1:1 isotropic 3600×320 panorama (360° × 32° = 10.0 px/deg).
+  factory MilkyWayRibbonMesh.fromMilkyWayData(
+    MilkyWayData mw, {
+    int lonSteps = 72,
+    List<double> latBandsDeg = const [16.0, 10.0, 5.0, 0.0, -5.0, -10.0, -16.0],
+  }) {
+    final g0 = SkySphereService.sphericalToENU(
+      mw.corePosition.azimuth,
+      mw.corePosition.altitude,
+    )..normalize();
+
+    final planeENU = <Vector3>[];
+    for (final pt in mw.planePoints) {
+      planeENU.add(SkySphereService.sphericalToENU(pt.azimuth, pt.altitude));
+    }
+
+    // Find best orthogonal tangent vector g90 along increasing galactic longitude
+    Vector3? bestG90;
+    double bestPerpLen = -1.0;
+    // Direction reference for increasing l: point immediately after l=0° (index 1)
+    Vector3? tangentHint;
+    if (planeENU.length >= 2) {
+      final diff = planeENU[1] - planeENU[0];
+      if (diff.length2 > 1e-8) {
+        tangentHint = diff.normalized();
+      }
+    }
+
+    for (final p in planeENU) {
+      // Gram-Schmidt orthogonalization against g0
+      final proj = p - g0 * p.dot(g0);
+      final len = proj.length;
+      if (len > bestPerpLen) {
+        bestPerpLen = len;
+        bestG90 = proj;
+      }
+    }
+
+    Vector3 g90;
+    if (bestG90 != null && bestPerpLen > 1e-4) {
+      g90 = bestG90.normalized();
+      if (tangentHint != null && g90.dot(tangentHint) < 0.0) {
+        g90.negate();
+      }
+    } else {
+      // Fallback orthogonal vector if planePoints is degenerate
+      final ref = g0.z.abs() < 0.9 ? Vector3(0, 0, 1) : Vector3(1, 0, 0);
+      g90 = ref.cross(g0).normalized();
+    }
+
+    final nG = g0.cross(g90).normalized();
+
+    final cols = lonSteps + 1;
+    final rows = latBandsDeg.length;
+    final total = cols * rows;
+
+    final enuX = Float32List(total);
+    final enuY = Float32List(total);
+    final enuZ = Float32List(total);
+    final uNorm = Float32List(total);
+    final vNorm = Float32List(total);
+    final horizonFade = Float32List(total);
+
+    final maxLat = latBandsDeg.first.abs().clamp(1.0, 45.0);
+
+    for (int i = 0; i < cols; i++) {
+      final u = i / lonSteps; // 0.0 (-180°) .. 0.5 (0° Core) .. 1.0 (+180°)
+      final lRad = (u - 0.5) * 2.0 * math.pi;
+      final cosL = math.cos(lRad);
+      final sinL = math.sin(lRad);
+
+      final eqX = cosL * g0.x + sinL * g90.x;
+      final eqY = cosL * g0.y + sinL * g90.y;
+      final eqZ = cosL * g0.z + sinL * g90.z;
+
+      for (int j = 0; j < rows; j++) {
+        final bDeg = latBandsDeg[j];
+        final bRad = bDeg * math.pi / 180.0;
+        final cosB = math.cos(bRad);
+        final sinB = math.sin(bRad);
+
+        final vx = cosB * eqX + sinB * nG.x;
+        final vy = cosB * eqY + sinB * nG.y;
+        final vz = cosB * eqZ + sinB * nG.z;
+
+        final idx = i * rows + j;
+        enuX[idx] = vx;
+        enuY[idx] = vy;
+        enuZ[idx] = vz;
+        uNorm[idx] = u;
+        vNorm[idx] = ((maxLat - bDeg) / (2.0 * maxLat)).clamp(0.0, 1.0);
+
+        // Smoothly attenuate below horizon (vz < 0) so the galaxy doesn't
+        // paint brightly over the ground while still hinting where it rises.
+        final tH = ((vz + 0.08) / 0.16).clamp(0.0, 1.0);
+        final smoothH = tH * tH * (3.0 - 2.0 * tH);
+        horizonFade[idx] = 0.14 + 0.86 * smoothH;
+      }
+    }
+
+    return MilkyWayRibbonMesh(
+      cols: cols,
+      rows: rows,
+      enuX: enuX,
+      enuY: enuY,
+      enuZ: enuZ,
+      uNorm: uNorm,
+      vNorm: vNorm,
+      horizonFade: horizonFade,
+      coreENU: g0,
+      planeCurveENU: planeENU,
+    );
+  }
+}
+
+/// Precomputed ENU unit vectors for a constellation to avoid per-frame trig.
+class CachedConstellationENU {
+  final ConstellationData data;
+  final List<Vector3> starENU;
+  final Vector3 centerENU;
+
+  CachedConstellationENU(this.data)
+      : starENU = data.stars
+            .map((s) => SkySphereService.sphericalToENU(s.azimuth, s.altitude))
+            .toList(growable: false),
+        centerENU = SkySphereService.sphericalToENU(
+          data.centerAzimuth,
+          data.centerAltitude,
+        );
+}
 
 /// Represents a labeled hourly marker placed in 3D ENU world space.
 class SkySphereMarker {
@@ -125,6 +286,32 @@ class SkySphereService {
   // Cache lifecycle
   String? _lastEpochKey;
   int _lastBuildTimeMs = 0;
+
+  // Cached Milky Way ribbon mesh & Constellation ENU vectors
+  MilkyWayData? _cachedMilkyWaySource;
+  MilkyWayRibbonMesh? _cachedMilkyWayMesh;
+  List<ConstellationData>? _cachedConstellationsSource;
+  List<CachedConstellationENU> _cachedConstellationsENU = const [];
+
+  /// Returns the cached 3D spherical Milky Way ribbon mesh, rebuilding only when [mw] changes.
+  MilkyWayRibbonMesh getMilkyWayMesh(MilkyWayData mw) {
+    if (!identical(_cachedMilkyWaySource, mw) || _cachedMilkyWayMesh == null) {
+      _cachedMilkyWaySource = mw;
+      _cachedMilkyWayMesh = MilkyWayRibbonMesh.fromMilkyWayData(mw);
+    }
+    return _cachedMilkyWayMesh!;
+  }
+
+  /// Returns cached ENU vectors for [constellations], rebuilding only when the list changes.
+  List<CachedConstellationENU> getConstellationsENU(List<ConstellationData> constellations) {
+    if (!identical(_cachedConstellationsSource, constellations)) {
+      _cachedConstellationsSource = constellations;
+      _cachedConstellationsENU = constellations
+          .map((c) => CachedConstellationENU(c))
+          .toList(growable: false);
+    }
+    return _cachedConstellationsENU;
+  }
 
   /// Convert spherical topocentric coordinates (Azimuth, Altitude in degrees)
   /// to a 3D unit vector in East-North-Up (ENU) world coordinates.
