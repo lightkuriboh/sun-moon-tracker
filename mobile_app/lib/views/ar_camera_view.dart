@@ -394,6 +394,14 @@ class _ARCameraViewState extends State<ARCameraView> with WidgetsBindingObserver
         final delta = details.focalPoint - prev;
         // Scale drag sensitivity by current zoom so zoomed panning stays smooth
         final degPerPx = 0.22 / _currentZoom.clamp(0.5, 10.0);
+        if (SensorService().isAvailable.value) {
+          // Live sensor mode: horizontal drag smoothly trims heading calibration
+          // so alignment persists after releasing touch (matches Web PWA behavior).
+          if (delta.dx.abs() > 0.05) {
+            SensorService().nudgeCalibration(delta.dx * degPerPx);
+          }
+          return;
+        }
         _heading = (_heading - delta.dx * degPerPx + 360.0) % 360.0;
         _pitch = (_pitch + delta.dy * degPerPx).clamp(-85.0, 85.0);
         final updated = CameraOrientation(
@@ -1136,6 +1144,35 @@ class AROverlayPainter extends CustomPainter {
   // Cached ImageShader keyed by ui.Image identity to avoid per-frame shader allocations
   static ui.Image? _cachedShaderImage;
   static ui.ImageShader? _cachedMilkyWayShader;
+  static final Paint _mwRibbonPaint = Paint()..blendMode = BlendMode.srcOver;
+
+  // Reusable zero-allocation scratch buffers for 3D spherical Milky Way vertex batching
+  static Float64List _mwCamX = Float64List(512);
+  static Float64List _mwCamY = Float64List(512);
+  static Float64List _mwCamZ = Float64List(512);
+  static Float32List _mwPosBuf = Float32List(5184 * 2);
+  static Float32List _mwUvBuf = Float32List(5184 * 2);
+  static Int32List _mwColorBuf = Int32List(5184);
+
+  // Reusable static paints for meteor radiants & offscreen pointers
+  static final Paint _meteorStarburstPaint = Paint()
+    ..color = const Color(0xFFFCD34D)
+    ..style = PaintingStyle.fill;
+  static final Paint _meteorStarStroke = Paint()
+    ..color = Colors.white
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.2;
+  static final Paint _meteorTrailPaint = Paint()
+    ..color = const Color(0x99F59E0B)
+    ..strokeWidth = 1.5
+    ..style = PaintingStyle.stroke;
+  static final Paint _meteorHaloPeakPaint = Paint()..color = const Color(0x59F59E0B);
+  static final Paint _meteorHaloNormalPaint = Paint()..color = const Color(0x2EF59E0B);
+  static final Paint _offscreenBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
+  static final Paint _offscreenArrowPaint = Paint()..style = PaintingStyle.fill;
+  static final Paint _dotReusablePaint = Paint()..style = PaintingStyle.fill;
 
   // Reusable static paints (zero per-frame Paint allocation in hot loops)
   static final Paint _horizonPaint = Paint()
@@ -1543,15 +1580,27 @@ class AROverlayPainter extends CustomPainter {
       );
     }
 
-    // 5. Current Sun & Moon discs + offscreen directional arrows
+    // 5. Current Sun & Moon discs + offscreen directional arrows (with Galactic Core pointer)
     if (showSun) {
       _drawCurrentMarker(canvas, size, f, sunPosition, const Color(0xFFFFB703), "Sun", true);
-      _drawOffscreenPointer(canvas, size, f, sunPosition, const Color(0xFFFFB703), "Sun", true);
+      _drawOffscreenPointer(canvas, size, f, sunPosition, const Color(0xFFFFB703), "Sun", "☀️");
     }
 
     if (showMoon) {
       _drawCurrentMarker(canvas, size, f, moonPosition, const Color(0xFF38BDF8), "Moon", false);
-      _drawOffscreenPointer(canvas, size, f, moonPosition, const Color(0xFF38BDF8), "Moon", false);
+      _drawOffscreenPointer(canvas, size, f, moonPosition, const Color(0xFF38BDF8), "Moon", "🌙");
+    }
+
+    if (showMilkyWay && milkyWay != null && milkyWay!.isCoreAboveHorizon) {
+      _drawOffscreenPointer(
+        canvas,
+        size,
+        f,
+        milkyWay!.corePosition,
+        const Color(0xFFC084FC),
+        "MW Core",
+        "🌌",
+      );
     }
 
     // 6. Active meteor shower radiants
@@ -1572,7 +1621,9 @@ class AROverlayPainter extends CustomPainter {
 
     final batchedLines = Path();
     bool hasLines = false;
+    final projectedConstellations = <(ConstellationData, Vector3, Float64List, Float64List, List<bool>)>[];
 
+    // Pass 1: Project visible constellations and batch all clipped asterism lines
     for (final entry in cachedList) {
       final c = entry.data;
       final starVecs = entry.starENU;
@@ -1583,7 +1634,6 @@ class AROverlayPainter extends CustomPainter {
           entry.centerENU.z * _fz;
       if (centerDot < -0.5) continue;
 
-      // Transform stars once into camera coordinates
       final nStars = starVecs.length;
       final camX = Float64List(nStars);
       final camY = Float64List(nStars);
@@ -1607,7 +1657,6 @@ class AROverlayPainter extends CustomPainter {
         }
       }
 
-      // 1. Batched near-plane-clipped asterism lines
       for (final line in c.lines) {
         if (line.length < 2) continue;
         final iA = line[0];
@@ -1646,7 +1695,24 @@ class AROverlayPainter extends CustomPainter {
         hasLines = true;
       }
 
-      // 2. Draw visible star nodes & bright star labels
+      projectedConstellations.add((c, entry.centerENU, scrX, scrY, vis));
+    }
+
+    // Draw batched asterism lines FIRST so stars and constellation pills stay crisp on top
+    if (hasLines) {
+      canvas.drawPath(batchedLines, _constellationGlowPaint);
+      canvas.drawPath(batchedLines, _constellationLinePaint);
+    }
+
+    // Pass 2: Draw star nodes, bright star labels, and constellation name pills on top
+    for (final item in projectedConstellations) {
+      final c = item.$1;
+      final centerENU = item.$2;
+      final scrX = item.$3;
+      final scrY = item.$4;
+      final vis = item.$5;
+      final nStars = c.stars.length;
+
       for (int i = 0; i < nStars; i++) {
         if (!vis[i]) continue;
         final px = scrX[i];
@@ -1678,8 +1744,7 @@ class AROverlayPainter extends CustomPainter {
         }
       }
 
-      // 3. Draw constellation name pill at spherical centroid
-      final centerP = _projectENU(entry.centerENU, size, f);
+      final centerP = _projectENU(centerENU, size, f);
       if (centerP != null &&
           centerP.dx >= 0 &&
           centerP.dx <= size.width &&
@@ -1707,11 +1772,6 @@ class AROverlayPainter extends CustomPainter {
         canvas.drawRRect(rrect, _constellationPillBorder);
         tp.paint(canvas, Offset(pillRect.left + 6, pillRect.top + 3));
       }
-    }
-
-    if (hasLines) {
-      canvas.drawPath(batchedLines, _constellationGlowPaint);
-      canvas.drawPath(batchedLines, _constellationLinePaint);
     }
   }
 
@@ -1750,11 +1810,23 @@ class AROverlayPainter extends CustomPainter {
       final cols = mesh.cols;
       final rows = mesh.rows;
       final total = cols * rows;
+      final maxVerts = (cols - 1) * (rows - 1) * 12;
 
-      // Transform all cached ribbon vertices into camera space once
-      final camX = Float64List(total);
-      final camY = Float64List(total);
-      final camZ = Float64List(total);
+      // Grow reusable scratch buffers only if mesh resolution increases (zero per-frame alloc)
+      if (_mwCamX.length < total) {
+        _mwCamX = Float64List(total);
+        _mwCamY = Float64List(total);
+        _mwCamZ = Float64List(total);
+      }
+      if (_mwColorBuf.length < maxVerts) {
+        _mwPosBuf = Float32List(maxVerts * 2);
+        _mwUvBuf = Float32List(maxVerts * 2);
+        _mwColorBuf = Int32List(maxVerts);
+      }
+
+      final camX = _mwCamX;
+      final camY = _mwCamY;
+      final camZ = _mwCamZ;
       for (int i = 0; i < total; i++) {
         final ex = mesh.enuX[i];
         final ey = mesh.enuY[i];
@@ -1764,20 +1836,23 @@ class AROverlayPainter extends CustomPainter {
         camZ[i] = ex * _fx + ey * _fy + ez * _fz;
       }
 
-      final posList = <double>[];
-      final uvList = <double>[];
-      final colorList = <int>[];
+      final posBuf = _mwPosBuf;
+      final uvBuf = _mwUvBuf;
+      final colorBuf = _mwColorBuf;
+      int vertCount = 0;
 
       void emitScreenVertex(_RibbonVert v) {
-        posList.add(cx + (v.xc / v.zc) * f);
-        posList.add(cy - (v.yc / v.zc) * f);
-        uvList.add(v.u * imgW);
-        uvList.add(v.v * imgH);
+        final pIdx = vertCount * 2;
+        posBuf[pIdx] = cx + (v.xc / v.zc) * f;
+        posBuf[pIdx + 1] = cy - (v.yc / v.zc) * f;
+        uvBuf[pIdx] = v.u * imgW;
+        uvBuf[pIdx + 1] = v.v * imgH;
         // Modulate texture alpha by (opacity * horizonFade) while preserving full RGB chroma
         // so cosmic core gold, indigo arms, and dark Great Rift dust lanes render richly
         // over both dark night skies and bright daytime scouting previews.
         final a = (opacity * v.fade * 255.0).round().clamp(0, 255);
-        colorList.add((a << 24) | 0x00FFFFFF);
+        colorBuf[vertCount] = (a << 24) | 0x00FFFFFF;
+        vertCount++;
       }
 
       _RibbonVert interpNear(_RibbonVert a, _RibbonVert b) {
@@ -1887,17 +1962,19 @@ class AROverlayPainter extends CustomPainter {
         }
       }
 
-      if (posList.isNotEmpty) {
+      if (vertCount > 0) {
         final vertices = ui.Vertices.raw(
           VertexMode.triangles,
-          Float32List.fromList(posList),
-          textureCoordinates: Float32List.fromList(uvList),
-          colors: Int32List.fromList(colorList),
+          Float32List.sublistView(posBuf, 0, vertCount * 2),
+          textureCoordinates: Float32List.sublistView(uvBuf, 0, vertCount * 2),
+          colors: Int32List.sublistView(colorBuf, 0, vertCount),
         );
-        final ribbonPaint = Paint()
-          ..shader = _cachedMilkyWayShader
-          ..blendMode = BlendMode.srcOver;
-        canvas.drawVertices(vertices, BlendMode.modulate, ribbonPaint);
+        _mwRibbonPaint.shader = _cachedMilkyWayShader;
+        try {
+          canvas.drawVertices(vertices, BlendMode.modulate, _mwRibbonPaint);
+        } finally {
+          vertices.dispose();
+        }
       }
     } else {
       // Procedural 3D galactic arch fallback (used while asset loads or in headless tests)
@@ -2174,7 +2251,7 @@ class AROverlayPainter extends CustomPainter {
       canvas.drawPath(path, isSun ? _sunCorePaint : _moonCorePaint);
     }
 
-    final dotPaint = Paint()..color = color;
+    _dotReusablePaint.color = color;
     final activeBody = isSun ? sunPosition : moonPosition;
     final bodyScreen = _project(activeBody.azimuth, activeBody.altitude, size, f);
 
@@ -2186,7 +2263,7 @@ class AROverlayPainter extends CustomPainter {
             p.dx <= size.width + 20 &&
             p.dy >= -20 &&
             p.dy <= size.height + 20) {
-          canvas.drawCircle(p, 3.5, dotPaint);
+          canvas.drawCircle(p, 3.5, _dotReusablePaint);
 
           final tooCloseToBody = bodyScreen != null && (p - bodyScreen).distance < 46.0;
           if (marker.hour % 2 == 0 && !tooCloseToBody) {
@@ -2358,7 +2435,7 @@ class AROverlayPainter extends CustomPainter {
     CelestialPosition pos,
     Color color,
     String name,
-    bool isSun,
+    String icon,
   ) {
     final azR = pos.azimuth * math.pi / 180.0;
     final altR = pos.altitude * math.pi / 180.0;
@@ -2386,8 +2463,8 @@ class AROverlayPainter extends CustomPainter {
 
     final cx = size.width * 0.5;
     final cy = size.height * 0.5;
-    final maxRx = math.max(10.0, cx - 45.0);
-    final maxRy = math.max(10.0, cy - 65.0);
+    final maxRx = math.max(10.0, cx - 52.0);
+    final maxRy = math.max(10.0, cy - 68.0);
 
     final cosA = math.cos(angle);
     final sinA = math.sin(angle);
@@ -2401,28 +2478,45 @@ class AROverlayPainter extends CustomPainter {
     final posX = cx + cosA * scale;
     final posY = cy + sinA * scale;
 
-    final icon = isSun ? "☀️" : "🌙";
     final tp = _TextPainterCache.get(
       'off:$icon:$name',
       "$icon $name",
       const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
     );
 
+    final chipW = tp.width + 20;
+    const chipH = 24.0;
+    final clampedX = posX.clamp(chipW * 0.5 + 14.0, math.max(chipW * 0.5 + 14.0, size.width - chipW * 0.5 - 14.0)).toDouble();
+    final clampedY = posY.clamp(chipH * 0.5 + 18.0, math.max(chipH * 0.5 + 18.0, size.height - chipH * 0.5 - 18.0)).toDouble();
+
+    // Directional chevron arrow outside chip border pointing toward the target
+    final edgeDist = (cosA.abs() * chipH > sinA.abs() * chipW)
+        ? (chipW * 0.5) / math.max(0.25, cosA.abs())
+        : (chipH * 0.5) / math.max(0.25, sinA.abs());
+    final tipX = clampedX + cosA * (edgeDist + 10.0);
+    final tipY = clampedY + sinA * (edgeDist + 10.0);
+    final baseX = clampedX + cosA * (edgeDist + 2.0);
+    final baseY = clampedY + sinA * (edgeDist + 2.0);
+    final perpX = -sinA * 5.0;
+    final perpY = cosA * 5.0;
+    final chevron = Path()
+      ..moveTo(tipX, tipY)
+      ..lineTo(baseX + perpX, baseY + perpY)
+      ..lineTo(baseX - perpX, baseY - perpY)
+      ..close();
+    _offscreenArrowPaint.color = color.withValues(alpha: 0.92);
+    canvas.drawPath(chevron, _offscreenArrowPaint);
+
     final chipRect = Rect.fromCenter(
-      center: Offset(posX, posY),
-      width: tp.width + 20,
-      height: 24,
+      center: Offset(clampedX, clampedY),
+      width: chipW,
+      height: chipH,
     );
     final rrect = RRect.fromRectAndRadius(chipRect, const Radius.circular(12));
     canvas.drawRRect(rrect, _pillFillPaint);
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..color = color.withValues(alpha: 0.8)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
-    tp.paint(canvas, Offset(posX - tp.width * 0.5, posY - tp.height * 0.5));
+    _offscreenBorderPaint.color = color.withValues(alpha: 0.85);
+    canvas.drawRRect(rrect, _offscreenBorderPaint);
+    tp.paint(canvas, Offset(clampedX - tp.width * 0.5, clampedY - tp.height * 0.5));
   }
 
   void _drawMeteorShowers(
@@ -2431,18 +2525,6 @@ class AROverlayPainter extends CustomPainter {
     double f,
     List<MeteorShowerPosition> showers,
   ) {
-    final starburstPaint = Paint()
-      ..color = const Color(0xFFFCD34D)
-      ..style = PaintingStyle.fill;
-    final starStroke = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    final trailPaint = Paint()
-      ..color = const Color(0x99F59E0B)
-      ..strokeWidth = 1.5
-      ..style = PaintingStyle.stroke;
-
     for (final shower in showers) {
       if (!shower.isCurrentlyActive) continue;
       final p = _project(shower.radiantAzimuth, shower.radiantAltitude, size, f);
@@ -2451,7 +2533,7 @@ class AROverlayPainter extends CustomPainter {
       canvas.drawCircle(
         p,
         16,
-        Paint()..color = const Color(0xFFF59E0B).withValues(alpha: shower.isPeakToday ? 0.35 : 0.18),
+        shower.isPeakToday ? _meteorHaloPeakPaint : _meteorHaloNormalPaint,
       );
 
       final path = Path();
@@ -2470,15 +2552,15 @@ class AROverlayPainter extends CustomPainter {
         }
       }
       path.close();
-      canvas.drawPath(path, starburstPaint);
-      canvas.drawPath(path, starStroke);
+      canvas.drawPath(path, _meteorStarburstPaint);
+      canvas.drawPath(path, _meteorStarStroke);
 
       for (int t = 0; t < 3; t++) {
         final angle = (t * 120.0 + 35.0) * math.pi / 180.0;
         canvas.drawLine(
           Offset(p.dx + math.cos(angle) * 14.0, p.dy + math.sin(angle) * 14.0),
           Offset(p.dx + math.cos(angle) * 30.0, p.dy + math.sin(angle) * 30.0),
-          trailPaint,
+          _meteorTrailPaint,
         );
       }
 
