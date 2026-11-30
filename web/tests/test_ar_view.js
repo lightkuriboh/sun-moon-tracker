@@ -313,6 +313,26 @@ arNatural.stopCamera();
 
 console.log("  ✓ Natural 60° FOV & Standard 1x Camera PASSED!");
 
+// TEST 11: Off-Screen Directional Pointers & Wheel/Digital Zoom Coupling
+console.log("[TEST 11] Off-Screen Pointers & Zoom Coupling...");
+const arPtr = new ARView('ar-canvas', 'camera-video');
+const fBase = arPtr.getFocalLengthPixels();
+arPtr.setZoom(2.0);
+assert.strictEqual(arPtr.currentZoom, 2.0);
+assert.ok(Math.abs(arPtr.getFocalLengthPixels() - fBase * 2.0) < 1e-6, "Virtual mode focal length scales with zoom");
+
+// Target directly behind camera (North when looking South) should draw off-screen pointer cleanly
+let drewChipText = '';
+arPtr.ctx.fillText = (t) => { if (String(t).includes('Sun')) drewChipText = t; };
+arPtr.drawOffscreenPointer({ azimuth: 0, altitude: 15, isAboveHorizon: true }, '#ffb703', 'Sun', '☀️');
+assert.ok(drewChipText.includes('Sun'), "Should render off-screen Sun pointer when target is behind camera");
+
+// Target at center of viewport must NOT draw off-screen pointer
+drewChipText = '';
+arPtr.drawOffscreenPointer({ azimuth: 180, altitude: 10, isAboveHorizon: true }, '#ffb703', 'Sun', '☀️');
+assert.strictEqual(drewChipText, '', "Should skip off-screen pointer when target is visible inside viewport");
+console.log("  ✓ Off-Screen Pointers & Zoom Coupling PASSED!");
+
 console.log("\n>>> ALL ARVIEW INTEGRATION TESTS PASSED! <<<\n");
 
 

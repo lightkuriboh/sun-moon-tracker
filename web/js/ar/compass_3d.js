@@ -10,6 +10,42 @@
  *   direction needle, and live gyro/touch drag controls.
  */
 
+// Precomputed static unit-sphere geometry (zero per-frame trig for horizon, parallels & ticks)
+const DEG2RAD = Math.PI / 180.0;
+const STATIC_HORIZON_XY = (() => {
+    const out = [];
+    for (let a = 0; a <= 360; a += 4) {
+        const r = a * DEG2RAD;
+        out.push(Math.sin(r), Math.cos(r));
+    }
+    return new Float64Array(out);
+})();
+const STATIC_ALT_PARALLELS = [30, 60].map(alt => {
+    const altR = alt * DEG2RAD;
+    const cosAlt = Math.cos(altR);
+    const sinAlt = Math.sin(altR);
+    const out = [];
+    for (let a = 0; a <= 360; a += 6) {
+        const r = a * DEG2RAD;
+        out.push(cosAlt * Math.sin(r), cosAlt * Math.cos(r), sinAlt);
+    }
+    return new Float64Array(out);
+});
+const STATIC_TICKS = (() => {
+    const out = [];
+    for (let a = 0; a < 360; a += 15) {
+        const r = a * DEG2RAD;
+        out.push({
+            a,
+            ux: Math.sin(r),
+            uy: Math.cos(r),
+            isCardinal: (a % 90 === 0),
+            isMajor: (a % 45 === 0)
+        });
+    }
+    return out;
+})();
+
 export class Compass3D {
     constructor(canvasId = 'compass-3d-canvas', fusion = null) {
         this.canvas = (typeof canvasId === 'string')
@@ -22,6 +58,18 @@ export class Compass3D {
         this.heading = 0.0; // 0 = North, 90 = East
         this.pitch = 28.0;  // 0 = top-down flat, 90 = side profile
         this.roll = 0.0;
+
+        // Cached per-frame rotation trig & pose dirty-tracking
+        this._trigHeading = NaN;
+        this._trigPitch = NaN;
+        this._trigRoll = NaN;
+        this._cosH = 1.0; this._sinH = 0.0;
+        this._cosP = 1.0; this._sinP = 0.0;
+        this._cosR = 1.0; this._sinR = 0.0;
+        this._pitchFactor = 0.0;
+        this._lastPoseDrawn = null;
+        this._sphereGrad = null;
+        this._discGrad = null;
 
         // Interaction state
         this.followSensors = true;
@@ -50,6 +98,45 @@ export class Compass3D {
             this.initEvents();
             this.resize();
         }
+    }
+
+    _ensureTrigCache() {
+        if (this._trigHeading !== this.heading) {
+            const hR = this.heading * DEG2RAD;
+            this._cosH = Math.cos(hR);
+            this._sinH = Math.sin(hR);
+            this._trigHeading = this.heading;
+        }
+        if (this._trigPitch !== this.pitch) {
+            const pR = this.pitch * DEG2RAD;
+            this._cosP = Math.cos(pR);
+            this._sinP = Math.sin(pR);
+            this._pitchFactor = 0.15 * (this.pitch / 90.0);
+            this._trigPitch = this.pitch;
+        }
+        if (this._trigRoll !== this.roll) {
+            const rR = this.roll * DEG2RAD;
+            this._cosR = Math.cos(rR);
+            this._sinR = Math.sin(rR);
+            this._trigRoll = this.roll;
+        }
+    }
+
+    _rebuildGradients() {
+        if (!this.ctx) return;
+        const cx = this.width * 0.5;
+        const cy = this.height * 0.5;
+        const radius = Math.min(this.width, this.height) * 0.40;
+        const sphereGrad = this.ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, radius * 1.05);
+        sphereGrad.addColorStop(0, 'rgba(15, 23, 42, 0.4)');
+        sphereGrad.addColorStop(0.85, 'rgba(15, 23, 42, 0.8)');
+        sphereGrad.addColorStop(1, 'rgba(30, 41, 59, 0.6)');
+        this._sphereGrad = sphereGrad;
+
+        const discGrad = this.ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+        discGrad.addColorStop(0, 'rgba(30, 41, 59, 0.5)');
+        discGrad.addColorStop(1, 'rgba(15, 23, 42, 0.7)');
+        this._discGrad = discGrad;
     }
 
     initEvents() {
@@ -114,7 +201,9 @@ export class Compass3D {
         if (this.ctx) {
             this.ctx.setTransform(1, 0, 0, 1, 0, 0);
             this.ctx.scale(dpr, dpr);
+            this._rebuildGradients();
         }
+        this._lastPoseDrawn = null;
         this.draw();
     }
 
@@ -124,23 +213,36 @@ export class Compass3D {
         if (sunTrajectory !== undefined) this.sunTrajectory = sunTrajectory || [];
         if (moonTrajectory !== undefined) this.moonTrajectory = moonTrajectory || [];
         if (moonPhase !== undefined) this.moonPhase = moonPhase;
+        this._lastPoseDrawn = null;
         this.draw();
     }
 
     setPose(heading, tilt, roll) {
         if (this.followSensors && !this.isDragging) {
-            this.heading = (heading + 360.0) % 360.0;
-            // Map device tilt (0° = flat face up on surface, 90° = upright portrait)
-            // Clamped to [0, 85] so when flat it is 0° (flat face up), and when upright it gives 3D perspective
-            if (tilt !== undefined) {
-                const absTilt = Math.max(0.0, Math.min(85.0, Math.abs(tilt)));
-                this.pitch = absTilt;
-            }
-            // When flat on a table (pitch < 5°), lateral roll must be 0 to prevent spinning the 2D compass
+            const nextHeading = ((heading % 360.0) + 360.0) % 360.0;
+            const nextPitch = (tilt !== undefined)
+                ? Math.max(0.0, Math.min(85.0, Math.abs(tilt)))
+                : this.pitch;
+            let nextRoll = this.roll;
             if (roll !== undefined) {
-                const rollAtten = (this.pitch < 5.0) ? 0.0 : ((this.pitch < 20.0) ? (this.pitch - 5.0) / 15.0 : 1.0);
-                this.roll = roll * rollAtten;
+                const rollAtten = (nextPitch < 5.0) ? 0.0 : ((nextPitch < 20.0) ? (nextPitch - 5.0) / 15.0 : 1.0);
+                nextRoll = roll * rollAtten;
             }
+
+            // Skip redundant canvas redraw when device is stationary (<0.05° change)
+            if (this._lastPoseDrawn) {
+                let dH = Math.abs(nextHeading - this._lastPoseDrawn.h);
+                if (dH > 180.0) dH = 360.0 - dH;
+                const dP = Math.abs(nextPitch - this._lastPoseDrawn.p);
+                const dR = Math.abs(nextRoll - this._lastPoseDrawn.r);
+                if (dH < 0.05 && dP < 0.05 && dR < 0.05) {
+                    return;
+                }
+            }
+
+            this.heading = nextHeading;
+            this.pitch = nextPitch;
+            this.roll = nextRoll;
             this.draw();
             this.dispatchStateChange();
         }
@@ -206,37 +308,25 @@ export class Compass3D {
         center = center || { x: this.width / 2, y: this.height / 2 };
         radius = radius !== undefined ? radius : Math.min(this.width, this.height) * 0.42;
 
+        this._ensureTrigCache();
+
         // 1. Azimuth heading rotation around Z-axis (North aligns with heading)
-        const hR = this.heading * Math.PI / 180.0;
-        const cosH = Math.cos(hR);
-        const sinH = Math.sin(hR);
-        const x1 = x0 * cosH - y0 * sinH;
-        const y1 = x0 * sinH + y0 * cosH;
+        const x1 = x0 * this._cosH - y0 * this._sinH;
+        const y1 = x0 * this._sinH + y0 * this._cosH;
         const z1 = z0;
 
-        // 2. Pitch tilt around X-axis:
-        // When pitch = 0 (flat): camera looks from Zenith (+Z) down to origin (top-down view)
-        // As pitch increases toward 90°: camera tilts down to look from side
-        const pR = this.pitch * Math.PI / 180.0;
-        const cosP = Math.cos(pR);
-        const sinP = Math.sin(pR);
-
+        // 2. Pitch tilt around X-axis
         const x2 = x1;
-        const y2 = y1 * cosP + z1 * sinP;
-        const z2 = -y1 * sinP + z1 * cosP;
+        const y2 = y1 * this._cosP + z1 * this._sinP;
+        const z2 = -y1 * this._sinP + z1 * this._cosP;
 
         // 3. Roll rotation around line of sight
-        const rR = this.roll * Math.PI / 180.0;
-        const cosR = Math.cos(rR);
-        const sinR = Math.sin(rR);
-
-        const x3 = x2 * cosR - y2 * sinR;
-        const y3 = x2 * sinR + y2 * cosR;
+        const x3 = x2 * this._cosR - y2 * this._sinR;
+        const y3 = x2 * this._sinR + y2 * this._cosR;
         const z3 = z2;
 
-        // Top-down / perspective mapping:
-        // Weak perspective factor d / (d - z3 * factor)
-        const pFactor = 1.0 / (1.0 + (1.0 - z3) * 0.15 * (this.pitch / 90.0));
+        // Top-down / weak perspective mapping
+        const pFactor = 1.0 / (1.0 + (1.0 - z3) * this._pitchFactor);
         const sx = center.x + x3 * radius * pFactor;
         const sy = center.y - y3 * radius * pFactor;
         const isBehind = z3 < -0.15;
@@ -247,6 +337,9 @@ export class Compass3D {
 
     draw() {
         if (!this.ctx) return;
+        this._ensureTrigCache();
+        this._lastPoseDrawn = { h: this.heading, p: this.pitch, r: this.roll };
+
         const ctx = this.ctx;
         const w = this.width;
         const h = this.height;
@@ -255,15 +348,15 @@ export class Compass3D {
         const center = { x: cx, y: cy };
         const radius = Math.min(w, h) * 0.40;
 
+        if (!this._sphereGrad || !this._discGrad) {
+            this._rebuildGradients();
+        }
+
         ctx.clearRect(0, 0, w, h);
 
-        // 1. Outer Celestial Sphere Wireframe / Glow
+        // 1. Outer Celestial Sphere Wireframe / Glow (cached radial gradient)
         ctx.save();
-        const sphereGrad = ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, radius * 1.05);
-        sphereGrad.addColorStop(0, 'rgba(15, 23, 42, 0.4)');
-        sphereGrad.addColorStop(0.85, 'rgba(15, 23, 42, 0.8)');
-        sphereGrad.addColorStop(1, 'rgba(30, 41, 59, 0.6)');
-        ctx.fillStyle = sphereGrad;
+        ctx.fillStyle = this._sphereGrad;
         ctx.beginPath();
         ctx.arc(cx, cy, radius * 1.02, 0, 2 * Math.PI);
         ctx.fill();
@@ -273,40 +366,38 @@ export class Compass3D {
         ctx.stroke();
         ctx.restore();
 
-        // 2. Altitude Parallels (30° and 60° overhead circles)
+        // 2. Altitude Parallels (30° and 60° precomputed unit-sphere rings — zero trig)
         if (this.pitch > 3.0) {
             ctx.save();
             ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
             ctx.setLineDash([3, 4]);
             ctx.lineWidth = 1.0;
 
-            [30, 60].forEach(alt => {
+            for (let rIdx = 0; rIdx < STATIC_ALT_PARALLELS.length; ++rIdx) {
+                const ring = STATIC_ALT_PARALLELS[rIdx];
                 ctx.beginPath();
-                for (let a = 0; a <= 360; a += 6) {
-                    const pt = this.projectToScreen(a, alt, center, radius);
-                    if (a === 0) ctx.moveTo(pt.x, pt.y);
+                for (let i = 0; i < ring.length; i += 3) {
+                    const pt = this.transformVec(ring[i], ring[i + 1], ring[i + 2], center, radius);
+                    if (i === 0) ctx.moveTo(pt.x, pt.y);
                     else ctx.lineTo(pt.x, pt.y);
                 }
                 ctx.closePath();
                 ctx.stroke();
-            });
+            }
             ctx.restore();
         }
 
-        // 3. Ground Horizon Disc (alt = 0°)
+        // 3. Ground Horizon Disc (alt = 0°, precomputed unit ring — zero trig)
         ctx.save();
         ctx.beginPath();
-        for (let a = 0; a <= 360; a += 4) {
-            const pt = this.projectToScreen(a, 0, center, radius);
-            if (a === 0) ctx.moveTo(pt.x, pt.y);
+        for (let i = 0; i < STATIC_HORIZON_XY.length; i += 2) {
+            const pt = this.transformVec(STATIC_HORIZON_XY[i], STATIC_HORIZON_XY[i + 1], 0.0, center, radius);
+            if (i === 0) ctx.moveTo(pt.x, pt.y);
             else ctx.lineTo(pt.x, pt.y);
         }
         ctx.closePath();
 
-        const discGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-        discGrad.addColorStop(0, 'rgba(30, 41, 59, 0.5)');
-        discGrad.addColorStop(1, 'rgba(15, 23, 42, 0.7)');
-        ctx.fillStyle = discGrad;
+        ctx.fillStyle = this._discGrad;
         ctx.fill();
 
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
@@ -314,34 +405,32 @@ export class Compass3D {
         ctx.stroke();
         ctx.restore();
 
-        // 4. Compass Tick Marks & Cardinal Directions (N, E, S, W)
+        // 4. Compass Tick Marks & Cardinal Directions (precomputed unit ticks)
         ctx.save();
         ctx.font = 'bold 11px system-ui, -apple-system, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
-        for (let a = 0; a < 360; a += 15) {
-            const isCardinal = (a % 90 === 0);
-            const isMajor = (a % 45 === 0);
-            const pOuter = this.projectToScreen(a, 0, center, radius);
-            const tickInnerR = isCardinal ? 0.88 : (isMajor ? 0.92 : 0.95);
-            const pInner = this.projectToScreen(a, 0, center, radius * tickInnerR);
+        for (let i = 0; i < STATIC_TICKS.length; ++i) {
+            const tk = STATIC_TICKS[i];
+            const pOuter = this.transformVec(tk.ux, tk.uy, 0.0, center, radius);
+            const tickInnerR = tk.isCardinal ? 0.88 : (tk.isMajor ? 0.92 : 0.95);
+            const pInner = this.transformVec(tk.ux, tk.uy, 0.0, center, radius * tickInnerR);
 
-            ctx.strokeStyle = isCardinal ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.25)';
-            ctx.lineWidth = isCardinal ? 2.0 : 1.0;
+            ctx.strokeStyle = tk.isCardinal ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.25)';
+            ctx.lineWidth = tk.isCardinal ? 2.0 : 1.0;
             ctx.beginPath();
             ctx.moveTo(pOuter.x, pOuter.y);
             ctx.lineTo(pInner.x, pInner.y);
             ctx.stroke();
 
-            if (isCardinal) {
-                const labelDist = radius * 0.78;
-                const pLabel = this.projectToScreen(a, 0, center, labelDist);
+            if (tk.isCardinal) {
+                const pLabel = this.transformVec(tk.ux, tk.uy, 0.0, center, radius * 0.78);
                 let text = 'N';
-                let col = '#f43f5e'; // Red for North
-                if (a === 90) { text = 'E'; col = '#ffffff'; }
-                else if (a === 180) { text = 'S'; col = '#ffb703'; }
-                else if (a === 270) { text = 'W'; col = '#ffffff'; }
+                let col = '#f43f5e';
+                if (tk.a === 90) { text = 'E'; col = '#ffffff'; }
+                else if (tk.a === 180) { text = 'S'; col = '#ffb703'; }
+                else if (tk.a === 270) { text = 'W'; col = '#ffffff'; }
 
                 ctx.fillStyle = col;
                 ctx.fillText(text, pLabel.x, pLabel.y);

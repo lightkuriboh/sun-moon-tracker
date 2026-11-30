@@ -305,6 +305,32 @@ function testTouchInteractionSimulation() {
     console.log("  ✓ Touch Interaction Simulation PASSED!");
 }
 
+function testDirtyPoseSkipOptimization() {
+    console.log("[TEST 8] Pose Dirty-Check Skips Redundant Stationary Redraws...");
+    const compass = new Compass3D('compass-3d-canvas');
+    let drawCount = 0;
+    const origClear = compass.ctx.clearRect;
+    compass.ctx.clearRect = (...args) => {
+        drawCount++;
+        return origClear.apply(compass.ctx, args);
+    };
+
+    compass.followSensors = true;
+    compass.setPose(125.0, 35.0, 2.0);
+    assert.strictEqual(drawCount, 1, "Initial pose change should redraw once");
+
+    // Repeated sub-threshold stationary ticks must skip redraw
+    compass.setPose(125.01, 35.02, 2.01);
+    compass.setPose(125.02, 35.01, 2.02);
+    assert.strictEqual(drawCount, 1, "Stationary sub-0.05° ticks should not trigger redraws");
+
+    // Meaningful motion redraws immediately
+    compass.setPose(130.0, 35.0, 2.0);
+    assert.strictEqual(drawCount, 2, "Meaningful heading change should redraw");
+
+    console.log("  ✓ Pose Dirty-Check Optimization PASSED!");
+}
+
 testInitAndGeometry();
 testFlatTopDownProjection();
 testPerspective3DProjection();
@@ -312,5 +338,6 @@ testVectorTransform();
 testStateAndCallbacks();
 testDataFeedAndRender();
 testTouchInteractionSimulation();
+testDirtyPoseSkipOptimization();
 
 console.log("\n>>> ALL 3D CELESTIAL COMPASS UNIT TESTS PASSED! <<<\n");

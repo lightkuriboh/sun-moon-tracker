@@ -19,6 +19,13 @@ export class ARView {
         this.stream = null;
         this.facingMode = 'environment'; // Back camera
         this.currentZoom = 1.0;
+        this._cameraZoomMin = 0.75;
+        this._cameraZoomMax = 4.0;
+        this._cameraTrack = null;
+        this._skyGrad = null;
+        this._activePointers = new Map();
+        this._pinchStartDist = 0;
+        this._pinchStartZoom = 1.0;
 
         // Sensor Fusion Engine & Cached Static Sky Sphere
         this.fusion = new OrientationFusion();
@@ -153,12 +160,29 @@ export class ARView {
                     return;
                 }
             }
+            this._activePointers.set(e.pointerId ?? 0, { x: e.clientX, y: e.clientY });
+            if (this._activePointers.size === 2) {
+                const pts = [...this._activePointers.values()];
+                this._pinchStartDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                this._pinchStartZoom = this.currentZoom || 1.0;
+                this.isDragging = false;
+                return;
+            }
             this.isDragging = true;
             this.lastPointerX = e.clientX;
             this.lastPointerY = e.clientY;
         });
 
         window.addEventListener('pointermove', (e) => {
+            if (this._activePointers.has(e.pointerId ?? 0)) {
+                this._activePointers.set(e.pointerId ?? 0, { x: e.clientX, y: e.clientY });
+            }
+            if (this._activePointers.size === 2 && this._pinchStartDist > 10) {
+                const pts = [...this._activePointers.values()];
+                const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+                this.setZoom(this._pinchStartZoom * (dist / this._pinchStartDist));
+                return;
+            }
             if (!this.isDragging) return;
             const dx = e.clientX - this.lastPointerX;
             const dy = e.clientY - this.lastPointerY;
@@ -166,7 +190,7 @@ export class ARView {
             this.lastPointerY = e.clientY;
 
             const f_px = this.getFocalLengthPixels();
-            // Convert pixel displacement to angular rotation
+            // Convert pixel displacement to angular rotation (automatically scaled by zoom via f_px)
             const dHeading = Math.atan2(dx, f_px) * (180.0 / Math.PI);
             const dPitch = Math.atan2(dy, f_px) * (180.0 / Math.PI);
 
@@ -181,13 +205,37 @@ export class ARView {
             }
         });
 
-        window.addEventListener('pointerup', () => {
-            this.isDragging = false;
-        });
+        const clearPointer = (e) => {
+            this._activePointers.delete(e?.pointerId ?? 0);
+            if (this._activePointers.size < 2) {
+                this._pinchStartDist = 0;
+            }
+            if (this._activePointers.size === 0) {
+                this.isDragging = false;
+            }
+        };
 
-        window.addEventListener('pointercancel', () => {
-            this.isDragging = false;
-        });
+        window.addEventListener('pointerup', clearPointer);
+        window.addEventListener('pointercancel', clearPointer);
+
+        // Desktop mouse-wheel zoom coupled to optical focal length
+        this.canvas.addEventListener('wheel', (e) => {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.1 : 0.91;
+            this.setZoom((this.currentZoom || 1.0) * factor);
+        }, { passive: false });
+    }
+
+    setZoom(zoom) {
+        if (typeof zoom !== 'number' || isNaN(zoom)) return;
+        const minZ = this.cameraActive ? this._cameraZoomMin : 0.75;
+        const maxZ = this.cameraActive ? this._cameraZoomMax : 4.0;
+        const clamped = Math.max(minZ, Math.min(maxZ, zoom));
+        if (Math.abs(clamped - this.currentZoom) < 0.005) return;
+        this.currentZoom = clamped;
+        if (this.cameraActive && this._cameraTrack && typeof this._cameraTrack.applyConstraints === 'function') {
+            this._cameraTrack.applyConstraints({ advanced: [{ zoom: clamped }] }).catch(() => {});
+        }
     }
 
     resize() {
@@ -201,6 +249,16 @@ export class ARView {
         if (this.ctx) {
             this.ctx.setTransform(1, 0, 0, 1, 0, 0);
             this.ctx.scale(dpr, dpr);
+            if (typeof this.ctx.createLinearGradient === 'function') {
+                const grad = this.ctx.createLinearGradient(0, 0, 0, this.height);
+                grad.addColorStop(0, '#040711');
+                grad.addColorStop(0.45, '#0a1428');
+                grad.addColorStop(0.55, '#122344');
+                grad.addColorStop(1, '#050b14');
+                this._skyGrad = grad;
+            } else {
+                this._skyGrad = null;
+            }
         }
     }
 
@@ -233,11 +291,14 @@ export class ARView {
             // Default hardware zoom to natural 1.0x clamped to supported sensor range
             try {
                 const track = this.stream.getVideoTracks ? this.stream.getVideoTracks()[0] : null;
+                this._cameraTrack = track;
                 if (track && track.getCapabilities) {
                     const caps = track.getCapabilities();
                     if (caps && caps.zoom) {
                         const minZ = caps.zoom.min !== undefined ? caps.zoom.min : 1.0;
                         const maxZ = caps.zoom.max !== undefined ? caps.zoom.max : 1.0;
+                        this._cameraZoomMin = minZ;
+                        this._cameraZoomMax = maxZ;
                         const targetZoom = Math.min(maxZ, Math.max(minZ, 1.0));
                         await track.applyConstraints({
                             advanced: [{ zoom: targetZoom }]
@@ -251,6 +312,7 @@ export class ARView {
         } catch (err) {
             console.warn("Camera start failed:", err);
             this.cameraActive = false;
+            this._cameraTrack = null;
             this.currentZoom = 1.0;
             throw err;
         }
@@ -265,6 +327,7 @@ export class ARView {
             this.video.srcObject = null;
         }
         this.cameraActive = false;
+        this._cameraTrack = null;
         this.currentZoom = 1.0;
     }
 
@@ -280,6 +343,7 @@ export class ARView {
     getFocalLengthPixels() {
         const vw = this.video?.videoWidth;
         const vh = this.video?.videoHeight;
+        const zoom = this.currentZoom || 1.0;
 
         if (this.cameraActive && vw && vh) {
             // Standard smartphone main lens FOV along the long sensor edge
@@ -289,12 +353,12 @@ export class ARView {
 
             // Scale factor applied during cover-crop onto canvas + active zoom
             const scale = Math.max(this.width / vw, this.height / vh);
-            return f_video * scale * (this.currentZoom || 1.0);
+            return f_video * scale * zoom;
         }
 
-        // Virtual 360° dome fallback
+        // Virtual 360° dome fallback (also scales smoothly with wheel/pinch zoom)
         const fovRad = (this.fovH * Math.PI) / 180.0;
-        return (this.width * 0.5) / Math.tan(fovRad * 0.5);
+        return ((this.width * 0.5) / Math.tan(fovRad * 0.5)) * zoom;
     }
 
     /**
@@ -475,13 +539,15 @@ export class ARView {
             this.drawTrajectory(this.skySphere.moonCurve, this.skySphere.moonHourlyMarkers, '#38bdf8', 'rgba(129, 140, 248, 0.4)', 'moon');
         }
 
-        // 4. Current Sun and Moon discs
+        // 4. Current Sun and Moon discs + off-screen directional pointers
         if (this.showSunPath && this.sunPosition) {
             this.drawSun(this.sunPosition);
+            this.drawOffscreenPointer(this.sunPosition, '#ffb703', 'Sun', '☀️');
         }
 
         if (this.showMoonPath && this.moonPosition && this.moonPhase) {
             this.drawMoon(this.moonPosition, this.moonPhase);
+            this.drawOffscreenPointer(this.moonPosition, '#38bdf8', 'Moon', '🌙');
         }
 
         // 5. Center optical reticle removed per user requirement (unobstructed sky viewport)
@@ -497,12 +563,15 @@ export class ARView {
         const horizonProj = this.projectToScreen(this.heading, 0);
         const horizonY = horizonProj.visible ? horizonProj.y : (this.height * 0.5);
 
-        const grad = ctx.createLinearGradient(0, 0, 0, this.height);
-        grad.addColorStop(0, '#040711');
-        grad.addColorStop(0.45, '#0a1428');
-        grad.addColorStop(0.55, '#122344');
-        grad.addColorStop(1, '#050b14');
-        ctx.fillStyle = grad;
+        if (!this._skyGrad) {
+            const grad = ctx.createLinearGradient(0, 0, 0, this.height);
+            grad.addColorStop(0, '#040711');
+            grad.addColorStop(0.45, '#0a1428');
+            grad.addColorStop(0.55, '#122344');
+            grad.addColorStop(1, '#050b14');
+            this._skyGrad = grad;
+        }
+        ctx.fillStyle = this._skyGrad;
         ctx.fillRect(0, 0, this.width, this.height);
 
         // Ground shading below horizon
@@ -665,12 +734,14 @@ export class ARView {
         if (type === 'moon') ctx.setLineDash([6, 5]);
         ctx.stroke();
 
-        // 2. Draw Hourly Time Markers from precomputed ENU vectors
+        // 2. Draw Hourly Time Markers from precomputed ENU vectors (skipping pills colliding with active disc)
         if (this.showTimeLabels && markers && markers.length > 0) {
             ctx.setLineDash([]);
             ctx.font = '600 10px monospace';
             ctx.textAlign = 'center';
             const margin = 120;
+            const activeBody = (type === 'sun') ? this.sunPosition : this.moonPosition;
+            const bodyProj = activeBody ? this.projectToScreen(activeBody.azimuth, activeBody.altitude) : null;
             for (let i = 0; i < markers.length; ++i) {
                 const mk = markers[i];
                 const vCam = quatRotate(invQ, [mk.enu.x, mk.enu.y, mk.enu.z]);
@@ -685,6 +756,10 @@ export class ARView {
                 ctx.arc(sx, sy, 4, 0, 2 * Math.PI);
                 ctx.fillStyle = mk.isAboveHorizon ? colorMain : 'rgba(255, 255, 255, 0.4)';
                 ctx.fill();
+
+                if (bodyProj && bodyProj.visible && Math.hypot(sx - bodyProj.x, sy - bodyProj.y) < 46) {
+                    continue;
+                }
 
                 // Pill label
                 const label = mk.timeStr;
@@ -753,20 +828,22 @@ export class ARView {
         ctx.arc(x, y, radius, 0, 2 * Math.PI);
         ctx.fill();
 
-        // Sun readout tag
+        // Sun readout tag (clamped inside viewport bounds)
         const tag = `☀️ Sun ${this.currentTimeStr} | Alt ${Math.round(sun.altitude)}°`;
         ctx.font = '600 11px system-ui';
         const tw = ctx.measureText(tag).width;
+        const boxW = tw + 16;
+        const tagX = Math.max(boxW * 0.5 + 8, Math.min(this.width - boxW * 0.5 - 8, x));
         ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
         ctx.strokeStyle = '#ffb703';
         ctx.lineWidth = 1;
-        this.roundRect(ctx, x - tw * 0.5 - 8, y + radius + 14, tw + 16, 20, 6);
+        this.roundRect(ctx, tagX - boxW * 0.5, y + radius + 14, boxW, 20, 6);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
-        ctx.fillText(tag, x, y + radius + 28);
+        ctx.fillText(tag, tagX, y + radius + 28);
 
         ctx.restore();
     }
@@ -827,21 +904,101 @@ export class ARView {
         ctx.arc(x, y, radius, 0, 2 * Math.PI);
         ctx.stroke();
 
-        // Moon readout tag
+        // Moon readout tag (clamped inside viewport bounds)
         const tag = `${phase.icon} ${phase.name} ${phase.illuminationPercent}% | Alt ${Math.round(moon.altitude)}°`;
         ctx.font = '600 11px system-ui';
         const tw = ctx.measureText(tag).width;
+        const boxW = tw + 16;
+        const tagX = Math.max(boxW * 0.5 + 8, Math.min(this.width - boxW * 0.5 - 8, x));
         ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1;
-        this.roundRect(ctx, x - tw * 0.5 - 8, y + radius + 12, tw + 16, 20, 6);
+        this.roundRect(ctx, tagX - boxW * 0.5, y + radius + 12, boxW, 20, 6);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
-        ctx.fillText(tag, x, y + radius + 26);
+        ctx.fillText(tag, tagX, y + radius + 26);
 
+        ctx.restore();
+    }
+
+    /**
+     * Draws a screen-border directional pointer + chevron when a celestial body
+     * is outside the viewport. Works accurately even when behind the camera (vCam[2] <= 0).
+     */
+    drawOffscreenPointer(pos, color, label, icon) {
+        const vENU = enuVectorFromAzAlt(pos.azimuth, pos.altitude);
+        const invQ = this.fusion.getInverseQuaternion();
+        const vCam = quatRotate(invQ, vENU);
+        const f_px = this.getFocalLengthPixels();
+        const cx = this.width * 0.5;
+        const cy = this.height * 0.5;
+
+        if (vCam[2] > 0.05) {
+            const px = cx + f_px * (vCam[0] / vCam[2]);
+            const py = cy + f_px * (vCam[1] / vCam[2]);
+            if (px >= -16 && px <= this.width + 16 && py >= -16 && py <= this.height + 16) {
+                return;
+            }
+        }
+
+        // OpenCV camera frame: +vCam[0] is right, +vCam[1] is down (direct screen direction!)
+        const dx = vCam[0];
+        const dy = vCam[1];
+        const angle = (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) ? 0.0 : Math.atan2(dy, dx);
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+
+        const maxRx = Math.max(10, cx - 54);
+        const maxRy = Math.max(10, cy - 58);
+        const scale = (Math.abs(cosA) * maxRy > Math.abs(sinA) * maxRx)
+            ? maxRx / Math.max(1e-6, Math.abs(cosA))
+            : maxRy / Math.max(1e-6, Math.abs(sinA));
+
+        const ctx = this.ctx;
+        ctx.save();
+        const text = `${icon} ${label}`;
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        const tw = ctx.measureText(text).width;
+        const chipW = tw + 18;
+        const chipH = 24;
+
+        const posX = Math.max(chipW * 0.5 + 14, Math.min(this.width - chipW * 0.5 - 14, cx + cosA * scale));
+        const posY = Math.max(chipH * 0.5 + 16, Math.min(this.height - chipH * 0.5 - 16, cy + sinA * scale));
+
+        // Directional chevron arrow
+        const edgeDist = (Math.abs(cosA) * chipH > Math.abs(sinA) * chipW)
+            ? (chipW * 0.5) / Math.max(0.25, Math.abs(cosA))
+            : (chipH * 0.5) / Math.max(0.25, Math.abs(sinA));
+        const tipX = posX + cosA * (edgeDist + 9);
+        const tipY = posY + sinA * (edgeDist + 9);
+        const baseX = posX + cosA * (edgeDist + 2);
+        const baseY = posY + sinA * (edgeDist + 2);
+        const perpX = -sinA * 4.5;
+        const perpY = cosA * 4.5;
+
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(baseX + perpX, baseY + perpY);
+        ctx.lineTo(baseX - perpX, baseY - perpY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Pill chip
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4;
+        this.roundRect(ctx, posX - chipW * 0.5, posY - chipH * 0.5, chipW, chipH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, posX, posY + 0.5);
         ctx.restore();
     }
 
