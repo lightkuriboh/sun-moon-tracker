@@ -1214,58 +1214,61 @@ class SensorService {
     }
   }
 
-  /// Standard Hamilton quaternion vector rotation: q * [v, 0] * q⁻¹.
-  /// (Avoids vector_math's Quaternion.rotate() which applies conjugate(q) * v * q.)
-  static Vector3 _rotateVectorByQuat(Quaternion q, double vx, double vy, double vz) {
-    final qx = q.x, qy = q.y, qz = q.z, qw = q.w;
-    final cx = qy * vz - qz * vy + qw * vx;
-    final cy = qz * vx - qx * vz + qw * vy;
-    final cz = qx * vy - qy * vx + qw * vz;
-    return Vector3(
-      vx + 2.0 * (qy * cz - qz * cy),
-      vy + 2.0 * (qz * cx - qx * cz),
-      vz + 2.0 * (qx * cy - qy * cx),
-    );
-  }
-
   /// Extracts camera view matrix and gimbal-lock-free HUD Euler readouts directly
-  /// from a device-to-world ENU unit quaternion [qWd].
+  /// from a device-to-world ENU unit quaternion [qWd] with zero temporary Vector3 allocations.
   static PoseSnapshot poseFromDeviceQuaternion(Quaternion qWd) {
-    final q = qWd.normalized();
-    // Device frame in world ENU:
+    final lenSq = qWd.x * qWd.x + qWd.y * qWd.y + qWd.z * qWd.z + qWd.w * qWd.w;
+    final invLen = lenSq > 1e-12 ? 1.0 / math.sqrt(lenSq) : 1.0;
+    final x = qWd.x * invLen;
+    final y = qWd.y * invLen;
+    final z = qWd.z * invLen;
+    final w = qWd.w * invLen;
+    final q = Quaternion(x, y, z, w);
+
+    // Direct Hamilton rotation matrix columns for device axes in Earth ENU:
     //   Right   = q * (+1, 0, 0) * q⁻¹
     //   Up      = q * ( 0,+1, 0) * q⁻¹
     //   Forward = q * ( 0, 0,-1) * q⁻¹  (out the back camera)
-    final right = _rotateVectorByQuat(q, 1.0, 0.0, 0.0);
-    final up = _rotateVectorByQuat(q, 0.0, 1.0, 0.0);
-    final fwd = _rotateVectorByQuat(q, 0.0, 0.0, -1.0);
+    final xx = x * x, yy = y * y, zz = z * z;
+    final xy = x * y, xz = x * z, yz = y * z;
+    final wx = w * x, wy = w * y, wz = w * z;
 
-    final vMat = Matrix3.zero();
-    vMat.setRow(0, right);
-    vMat.setRow(1, up);
-    vMat.setRow(2, fwd);
+    final rx = 1.0 - 2.0 * (yy + zz);
+    final ry = 2.0 * (xy + wz);
+    final rz = 2.0 * (xz - wy);
+
+    final ux = 2.0 * (xy - wz);
+    final uy = 1.0 - 2.0 * (xx + zz);
+    final uz = 2.0 * (yz + wx);
+
+    final fx = -2.0 * (xz + wy);
+    final fy = -2.0 * (yz - wx);
+    final fz = 2.0 * (xx + yy) - 1.0;
+
+    // Matrix3 constructor is column-major: rows are (Right, Up, Forward)
+    final vMat = Matrix3(rx, ux, fx, ry, uy, fy, rz, uz, fz);
 
     // Physical device tilt from horizontal (0° = flat face up, 90° = upright portrait)
     // Screen normal is +Z_dev = -fwd.
-    final screenNormalZ = (-fwd.z).clamp(-1.0, 1.0);
+    final screenNormalZ = (-fz).clamp(-1.0, 1.0);
     final deviceTilt = math.acos(screenNormalZ) * 180.0 / math.pi;
 
     // Camera optical elevation pitch (-90° nadir .. 0° horizon .. +90° zenith)
-    final pitchDeg = math.asin(fwd.z.clamp(-1.0, 1.0)) * 180.0 / math.pi;
+    final pitchDeg = math.asin(fz.clamp(-1.0, 1.0)) * 180.0 / math.pi;
 
     // Smooth flat-to-upright compass heading (eliminates flat-phone singularity)
     final tTilt = (deviceTilt / 45.0).clamp(0.0, 1.0);
-    final aimX = (1.0 - tTilt) * up.x + tTilt * fwd.x;
-    final aimY = (1.0 - tTilt) * up.y + tTilt * fwd.y;
+    final aimX = (1.0 - tTilt) * ux + tTilt * fx;
+    final aimY = (1.0 - tTilt) * uy + tTilt * fy;
     final compassHeading = (math.atan2(aimX, aimY) * 180.0 / math.pi + 360.0) % 360.0;
 
     // Camera boresight heading (blends cleanly near flat or zenith)
     double camHeading;
-    final horizFwdLen = math.sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
+    final horizFwdLen = math.sqrt(fx * fx + fy * fy);
     if (deviceTilt < 15.0 || horizFwdLen < 0.08) {
       camHeading = compassHeading;
     } else {
-      final rawCamH = (math.atan2(fwd.x, fwd.y) * 180.0 / math.pi + 360.0) % 360.0;
+      final rawCamH = (math.atan2(fx, fy) * 180.0 / math.pi + 360.0) % 360.0;
       if (deviceTilt < 35.0) {
         final blend = (deviceTilt - 15.0) / 20.0;
         final diff = SensorSmoother.shortestAngleDiff(rawCamH, compassHeading);
@@ -1278,7 +1281,7 @@ class SensorService {
     // Bank roll around optical axis (attenuated to 0 when flat on a table)
     double rollDeg = 0.0;
     if (deviceTilt > 5.0 && horizFwdLen > 0.08) {
-      final rawRoll = math.atan2(right.z, up.z) * 180.0 / math.pi;
+      final rawRoll = math.atan2(rz, uz) * 180.0 / math.pi;
       final rollWeight = ((deviceTilt - 5.0) / 20.0).clamp(0.0, 1.0);
       rollDeg = rawRoll * rollWeight;
     }
@@ -1336,11 +1339,11 @@ class SensorService {
       orientation: quat,
       isHardwareQuaternion: hwQuat,
     );
-    heading.value = h;
-    pitch.value = p;
-    roll.value = r;
-    compass3dPitch.value = c3dP;
-    compass3dRoll.value = c3dR;
+    if ((heading.value - h).abs() >= 1e-4) heading.value = h;
+    if ((pitch.value - p).abs() >= 1e-4) pitch.value = p;
+    if ((roll.value - r).abs() >= 1e-4) roll.value = r;
+    if ((compass3dPitch.value - c3dP).abs() >= 1e-4) compass3dPitch.value = c3dP;
+    if ((compass3dRoll.value - c3dR).abs() >= 1e-4) compass3dRoll.value = c3dR;
     viewMatrix.value = vMat;
     orientation.value = quat;
     // Emit atomic pose last so listeners see fully consistent individual fields too

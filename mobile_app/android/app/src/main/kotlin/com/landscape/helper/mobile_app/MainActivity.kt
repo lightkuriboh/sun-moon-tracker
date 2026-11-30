@@ -10,26 +10,46 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.view.Surface
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val ORIENTATION_CHANNEL = "com.landscape.helper/orientation"
         private const val CAMERA_INFO_CHANNEL = "com.landscape.helper/camera_info"
+        // Earth geomagnetic field strength is 22-68 uT worldwide; outside bounds indicates
+        // magnetic case, tripod ballhead, or OIS interference.
+        private const val MAG_UNRELIABLE_MIN_UT = 16.0
+        private const val MAG_UNRELIABLE_MAX_UT = 85.0
+        private const val MAG_LOW_MIN_UT = 20.0
+        private const val MAG_LOW_MAX_UT = 72.0
     }
 
     private var sensorManager: SensorManager? = null
+    private var sensorThread: HandlerThread? = null
     private var orientationListener: SensorEventListener? = null
     private var magneticAccuracyListener: SensorEventListener? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingPayload = AtomicReference<DoubleArray?>(null)
+    private val dispatchScheduled = AtomicBoolean(false)
+    @Volatile
     private var lastMagAccuracy: Int = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+    @Volatile
+    private var magneticAnomalyCap: Int = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,8 +128,11 @@ class MainActivity : FlutterActivity() {
             return
         }
 
+        val thread = HandlerThread("StellarVistaSensorThread").apply { start() }
+        sensorThread = thread
+        val sensorHandler = Handler(thread.looper)
+
         val quatOut = FloatArray(4)
-        val payload = DoubleArray(7)
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
@@ -120,14 +143,27 @@ class MainActivity : FlutterActivity() {
                 }
                 // getQuaternionFromVector returns [w, x, y, z]; pack as [x, y, z, w]
                 SensorManager.getQuaternionFromVector(quatOut, event.values)
-                payload[0] = quatOut[1].toDouble() // qx
-                payload[1] = quatOut[2].toDouble() // qy
-                payload[2] = quatOut[3].toDouble() // qz
-                payload[3] = quatOut[0].toDouble() // qw
-                payload[4] = min(event.accuracy, lastMagAccuracy).toDouble()
-                payload[5] = getDisplayRotationDegrees()
-                payload[6] = 0.0 // Magnetic North reference (needs WMM declination in Dart)
-                events.success(payload.copyOf())
+                val effectiveAcc = min(event.accuracy, min(lastMagAccuracy, magneticAnomalyCap))
+                val sample = doubleArrayOf(
+                    quatOut[1].toDouble(), // qx
+                    quatOut[2].toDouble(), // qy
+                    quatOut[3].toDouble(), // qz
+                    quatOut[0].toDouble(), // qw
+                    effectiveAcc.toDouble(),
+                    getDisplayRotationDegrees(),
+                    0.0 // Magnetic North reference (needs WMM declination in Dart)
+                )
+                // Coalesce high-rate background samples so Flutter always gets the freshest pose
+                pendingPayload.set(sample)
+                if (dispatchScheduled.compareAndSet(false, true)) {
+                    mainHandler.post {
+                        dispatchScheduled.set(false)
+                        val latest = pendingPayload.getAndSet(null)
+                        if (latest != null && orientationListener != null) {
+                            events.success(latest)
+                        }
+                    }
+                }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -136,15 +172,28 @@ class MainActivity : FlutterActivity() {
         }
         orientationListener = listener
 
-        // Register at SENSOR_DELAY_GAME (~50-100 Hz) for smooth low-latency AR tracking
-        sm.registerListener(listener, rotSensor, SensorManager.SENSOR_DELAY_GAME)
+        // Register at SENSOR_DELAY_GAME (~50-100 Hz) on dedicated background HandlerThread
+        sm.registerListener(listener, rotSensor, SensorManager.SENSOR_DELAY_GAME, sensorHandler)
 
-        // Track raw magnetometer accuracy for reliable Figure-8 calibration warnings
+        // Track magnetometer HAL accuracy + geomagnetic field strength anomaly detection
         val magSensor = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
         if (magSensor != null) {
             val magListener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
                     lastMagAccuracy = event.accuracy
+                    if (event.values.size >= 3) {
+                        val bx = event.values[0].toDouble()
+                        val by = event.values[1].toDouble()
+                        val bz = event.values[2].toDouble()
+                        val normUt = sqrt(bx * bx + by * by + bz * bz)
+                        magneticAnomalyCap = when {
+                            normUt < MAG_UNRELIABLE_MIN_UT || normUt > MAG_UNRELIABLE_MAX_UT ->
+                                SensorManager.SENSOR_STATUS_UNRELIABLE
+                            normUt < MAG_LOW_MIN_UT || normUt > MAG_LOW_MAX_UT ->
+                                SensorManager.SENSOR_STATUS_ACCURACY_LOW
+                            else -> SensorManager.SENSOR_STATUS_ACCURACY_HIGH
+                        }
+                    }
                 }
 
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -152,16 +201,23 @@ class MainActivity : FlutterActivity() {
                 }
             }
             magneticAccuracyListener = magListener
-            sm.registerListener(magListener, magSensor, SensorManager.SENSOR_DELAY_NORMAL)
+            sm.registerListener(magListener, magSensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
         }
     }
 
     private fun stopRotationVectorStream() {
-        val sm = sensorManager ?: return
-        orientationListener?.let { sm.unregisterListener(it) }
-        magneticAccuracyListener?.let { sm.unregisterListener(it) }
+        pendingPayload.set(null)
+        dispatchScheduled.set(false)
+        val sm = sensorManager
+        if (sm != null) {
+            orientationListener?.let { sm.unregisterListener(it) }
+            magneticAccuracyListener?.let { sm.unregisterListener(it) }
+        }
         orientationListener = null
         magneticAccuracyListener = null
+        sensorThread?.quitSafely()
+        sensorThread = null
+        magneticAnomalyCap = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
     }
 
     private fun getBackCameraIntrinsics(requestedCameraId: String?): Map<String, Any>? {
@@ -189,13 +245,30 @@ class MainActivity : FlutterActivity() {
                 return null
             }
 
-            val fl = focalLengths[0].toDouble()
             val sw = sensorSize.width.toDouble()
             val sh = sensorSize.height.toDouble()
-            if (fl <= 0.0 || sw <= 0.0 || sh <= 0.0) return null
+            if (sw <= 0.0 || sh <= 0.0) return null
 
             val longEdge = max(sw, sh)
             val shortEdge = min(sw, sh)
+
+            // On multi-focal logical cameras, prefer the standard 1x lens closest to ~63 deg FOV
+            var fl = focalLengths[0].toDouble()
+            if (focalLengths.size > 1) {
+                var bestDiff = Double.MAX_VALUE
+                for (candidate in focalLengths) {
+                    val cFl = candidate.toDouble()
+                    if (cFl <= 0.0) continue
+                    val cFov = 2.0 * atan(longEdge / (2.0 * cFl)) * 180.0 / Math.PI
+                    val diff = abs(cFov - 63.0)
+                    if (diff < bestDiff) {
+                        bestDiff = diff
+                        fl = cFl
+                    }
+                }
+            }
+            if (fl <= 0.0) return null
+
             val fovLongDeg = 2.0 * atan(longEdge / (2.0 * fl)) * 180.0 / Math.PI
             val fovShortDeg = 2.0 * atan(shortEdge / (2.0 * fl)) * 180.0 / Math.PI
 
