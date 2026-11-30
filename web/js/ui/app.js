@@ -69,6 +69,63 @@ export class App {
         // Dial Canvas (legacy)
         this.dialCanvas = document.getElementById('solar-dial-canvas');
         this.dialCtx = this.dialCanvas ? this.dialCanvas.getContext('2d') : null;
+
+        // Render-loop & off-screen background throttling state
+        this._activeTabId = 'tab-ar';
+        this._arSkipped = false;
+        this._compassSkipped = false;
+        this._rafId = null;
+        this._renderFrame = null;
+    }
+
+    _shouldAnimate() {
+        if (typeof document !== 'undefined' && document.hidden) return false;
+        if (this._activeTabId === 'tab-ar') return !this._arSkipped;
+        if (this._activeTabId === 'tab-dial') return !this._compassSkipped;
+        return false;
+    }
+
+    _syncRenderLoop() {
+        if (!this._renderFrame || typeof requestAnimationFrame !== 'function') return;
+        if (this._shouldAnimate()) {
+            if (this._rafId === null) {
+                this._rafId = requestAnimationFrame(this._renderFrame);
+            }
+        } else if (this._rafId !== null) {
+            if (typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(this._rafId);
+            }
+            this._rafId = null;
+        }
+    }
+
+    _setupCanvasVisibilityObservers() {
+        const arEl = document.getElementById('ar-viewport');
+        const compassEl = document.querySelector('.compass-3d-canvas-wrap');
+        const supportsCV = (typeof document !== 'undefined' &&
+            document.documentElement &&
+            'oncontentvisibilityautostatechange' in document.documentElement);
+
+        if (supportsCV) {
+            arEl?.addEventListener('contentvisibilityautostatechange', (e) => {
+                this._arSkipped = Boolean(e.skipped);
+                this._syncRenderLoop();
+            });
+            compassEl?.addEventListener('contentvisibilityautostatechange', (e) => {
+                this._compassSkipped = Boolean(e.skipped);
+                this._syncRenderLoop();
+            });
+        } else if (typeof IntersectionObserver !== 'undefined') {
+            const obs = new IntersectionObserver((entries) => {
+                for (const entry of entries) {
+                    if (entry.target === arEl) this._arSkipped = !entry.isIntersecting;
+                    if (entry.target === compassEl) this._compassSkipped = !entry.isIntersecting;
+                }
+                this._syncRenderLoop();
+            }, { threshold: 0.01 });
+            if (arEl) obs.observe(arEl);
+            if (compassEl) obs.observe(compassEl);
+        }
     }
 
     async init() {
@@ -83,27 +140,40 @@ export class App {
         this.initFieldKit();
         this.bindEvents();
         this.registerServiceWorker();
+        this._setupCanvasVisibilityObservers();
 
-        // Wire 3D Compass onStateChange callback
+        // Wire 3D Compass onStateChange callback with cached DOM refs & diff checks (zero 60Hz DOM thrashing)
         if (this.compass3D) {
-            this.compass3D.onStateChange = (state) => {
-                const btnSnap = document.getElementById('btn-compass-snap-flat');
-                const btnFollow = document.getElementById('btn-compass-follow-sensors');
-                const poseStatus = document.getElementById('compass-pose-status');
-                const poseVal = document.getElementById('compass-pose-val');
+            const btnSnap = document.getElementById('btn-compass-snap-flat');
+            const btnFollow = document.getElementById('btn-compass-follow-sensors');
+            const poseStatus = document.getElementById('compass-pose-status');
+            const poseVal = document.getElementById('compass-pose-val');
+            let prevFlat = null;
+            let prevFollow = null;
+            let prevStatus = null;
+            let prevPoseStr = null;
 
-                if (btnSnap) btnSnap.classList.toggle('active', state.isFlat);
-                if (btnFollow) {
+            this.compass3D.onStateChange = (state) => {
+                if (btnSnap && state.isFlat !== prevFlat) {
+                    btnSnap.classList.toggle('active', state.isFlat);
+                    prevFlat = state.isFlat;
+                }
+                if (btnFollow && state.followSensors !== prevFollow) {
                     btnFollow.classList.toggle('active', state.followSensors);
-                    btnFollow.innerHTML = state.followSensors 
-                        ? `<span>🧭 ${this.i18n.t('followSensors')}</span>` 
+                    btnFollow.innerHTML = state.followSensors
+                        ? `<span>🧭 ${this.i18n.t('followSensors')}</span>`
                         : `<span>✋ ${this.i18n.t('manualMode')}</span>`;
+                    prevFollow = state.followSensors;
                 }
-                if (poseStatus) {
-                    poseStatus.textContent = state.isFlat ? '2D Flat' : (state.followSensors ? 'Sensor 3D' : 'Manual 3D');
+                const nextStatus = state.isFlat ? '2D Flat' : (state.followSensors ? 'Sensor 3D' : 'Manual 3D');
+                if (poseStatus && nextStatus !== prevStatus) {
+                    poseStatus.textContent = nextStatus;
+                    prevStatus = nextStatus;
                 }
-                if (poseVal) {
-                    poseVal.textContent = `${Math.round(state.heading)}° Hdg / ${Math.round(state.pitch)}° Pitch`;
+                const nextPoseStr = `${Math.round(state.heading)}° Hdg / ${Math.round(state.pitch)}° Pitch`;
+                if (poseVal && nextPoseStr !== prevPoseStr) {
+                    poseVal.textContent = nextPoseStr;
+                    prevPoseStr = nextPoseStr;
                 }
             };
         }
@@ -112,10 +182,24 @@ export class App {
         this.recalculateDailyEphemeris();
         this.updateTimeScrubber(this.currentMinuteOfDay, false);
 
-        // Start render loop for AR canvas and 3D Compass
-        const loop = () => {
-            this.arView.render();
-            if (this.compass3D) {
+        // Cached HUD accuracy elements for zero-allocation render ticks
+        const accBadge = document.getElementById('ar-accuracy-badge');
+        const calibModal = document.getElementById('calib-guidance-modal');
+        const calibDot = document.getElementById('calib-modal-status-dot');
+        const calibText = document.getElementById('calib-modal-status-text');
+        let prevAccVisible = null;
+        let prevCalibLabel = null;
+
+        // Start visibility- & tab-aware render loop (only paints the active visible canvas)
+        this._renderFrame = () => {
+            this._rafId = null;
+            if (!this._shouldAnimate()) return;
+
+            if (this._activeTabId === 'tab-ar' && !this._arSkipped) {
+                this.arView.render();
+            } else if (this._activeTabId === 'tab-dial' && !this._compassSkipped && this.compass3D) {
+                // Keep orientation fusion up-to-date without rendering the hidden AR canvas
+                this.arView.fusion.update();
                 const tilt = (this.arView.deviceTilt !== undefined)
                     ? this.arView.deviceTilt
                     : Math.max(0.0, Math.min(85.0, 90.0 + this.arView.pitch));
@@ -125,34 +209,36 @@ export class App {
                 this.compass3D.setPose(ch, tilt, this.arView.roll);
             }
 
-            // Live compass accuracy check
+            // Live compass accuracy check (only mutates DOM on change)
             const accInfo = this.arView.getCompassAccuracyInfo();
-            const accBadge = document.getElementById('ar-accuracy-badge');
             if (accBadge) {
-                if (accInfo.level === 'unreliable' || accInfo.level === 'low') {
-                    accBadge.style.display = 'inline-flex';
-                } else {
-                    accBadge.style.display = 'none';
+                const showAcc = (accInfo.level === 'unreliable' || accInfo.level === 'low');
+                if (showAcc !== prevAccVisible) {
+                    accBadge.style.display = showAcc ? 'inline-flex' : 'none';
+                    prevAccVisible = showAcc;
                 }
             }
 
-            const calibModal = document.getElementById('calib-guidance-modal');
             if (calibModal && calibModal.style.display !== 'none') {
-                const dot = document.getElementById('calib-modal-status-dot');
-                const text = document.getElementById('calib-modal-status-text');
-                if (dot) {
-                    dot.style.background = accInfo.color;
-                    dot.style.boxShadow = `0 0 8px ${accInfo.color}`;
-                }
-                if (text) {
-                    text.textContent = `Sensor Status: ${accInfo.label}`;
-                    text.style.color = accInfo.color;
+                const nextLabel = `Sensor Status: ${accInfo.label}`;
+                if (nextLabel !== prevCalibLabel) {
+                    if (calibDot) {
+                        calibDot.style.background = accInfo.color;
+                        calibDot.style.boxShadow = `0 0 8px ${accInfo.color}`;
+                    }
+                    if (calibText) {
+                        calibText.textContent = nextLabel;
+                        calibText.style.color = accInfo.color;
+                    }
+                    prevCalibLabel = nextLabel;
                 }
             }
 
-            requestAnimationFrame(loop);
+            if (this._shouldAnimate()) {
+                this._rafId = requestAnimationFrame(this._renderFrame);
+            }
         };
-        requestAnimationFrame(loop);
+        this._syncRenderLoop();
 
         // Live ticker (updates every 10 seconds if user is in 'Now' mode)
         setInterval(() => {
@@ -564,8 +650,9 @@ export class App {
         });
 
         // Background Visibility Lifecycle:
-        // Pause camera when switching to another browser tab or minimizing browser
+        // Pause camera and canvas RAF when switching to another browser tab or minimizing browser
         document.addEventListener('visibilitychange', async () => {
+            this._syncRenderLoop();
             if (document.hidden) {
                 if (this.arView.cameraActive) {
                     this._cameraPausedForBackground = true;
@@ -587,12 +674,14 @@ export class App {
      * Programmatically switches to a designated tab and synchronizes UI & camera lifecycle.
      */
     async switchTab(targetId) {
+        this._activeTabId = targetId;
         document.querySelectorAll('.nav-tab-btn, .bottom-nav-btn').forEach(b => {
             b.classList.toggle('active', b.dataset.tab === targetId);
         });
         document.querySelectorAll('.view-tab-content').forEach(c => c.classList.remove('active'));
         const target = document.getElementById(targetId);
         if (target) target.classList.add('active');
+        this._syncRenderLoop();
 
         // Camera Lifecycle Management:
         // Stop live camera stream when navigating away from AR View to prevent

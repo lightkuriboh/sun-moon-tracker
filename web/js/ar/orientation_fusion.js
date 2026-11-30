@@ -64,10 +64,10 @@ export class OrientationFusion {
         this._prevTargetQuat = null;
         this._lastTargetQuatTime = 0;
 
-        // Adaptive smoothing parameters
-        this._smoothTauMin = 0.030; // 30ms during fast intentional motion
-        this._smoothTauMax = 0.180; // 180ms when stationary (eliminates hand shake)
-        this._deadbandDeg = 0.10;   // Angular threshold to eliminate static jitter
+        // Adaptive smoothing parameters (responsive tracking with calm stationary hold)
+        this._smoothTauMin = 0.015; // 15ms during fast intentional motion
+        this._smoothTauMax = 0.100; // 100ms when stationary (eliminates hand shake without sluggishness)
+        this._deadbandDeg = 0.08;   // Angular threshold to eliminate static jitter
         this._lastUpdateTime = (typeof performance !== 'undefined') ? performance.now() : Date.now();
 
         // Derived Euler readouts (for HUD and UI)
@@ -104,6 +104,11 @@ export class OrientationFusion {
             document.addEventListener('visibilitychange', () => {
                 if (document.hidden) {
                     this._yawInitCount = 0;
+                } else {
+                    const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
+                    this._lastUpdateTime = now;
+                    this._lastTargetQuatTime = now;
+                    this._angularVelocityH = 0.0;
                 }
             });
         }

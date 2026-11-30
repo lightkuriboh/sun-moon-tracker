@@ -430,6 +430,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     background: #02040a;
     border: 1px solid var(--border-glass);
     box-shadow: var(--shadow-glass);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 580px;
     isolation: isolate;
 }
 
@@ -1059,6 +1061,8 @@ input[type="range"]::-webkit-slider-thumb:hover {
     align-items: center;
     justify-content: center;
     touch-action: none;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 360px;
 }
 
 #compass-3d-canvas {

@@ -6,6 +6,7 @@
 
 import { OrientationFusion } from './orientation_fusion.js';
 import { quatRotate, enuVectorFromAzAlt, shortestAngleDeg } from './quat.js';
+import { SkySphere } from './sky_sphere.js';
 
 export class ARView {
     constructor(canvasId, videoId) {
@@ -17,19 +18,22 @@ export class ARView {
         this.cameraActive = false;
         this.stream = null;
         this.facingMode = 'environment'; // Back camera
+        this.currentZoom = 1.0;
 
-        // Sensor Fusion Engine
+        // Sensor Fusion Engine & Cached Static Sky Sphere
         this.fusion = new OrientationFusion();
+        this.skySphere = new SkySphere();
+        this._cachedSunTrajRef = null;
+        this._cachedMoonTrajRef = null;
 
-        // Base Camera Field of View (horizontal degrees for virtual 360° mode & long edge for camera)
-        // Default to the widest angle view (80.0°)
-        this.fovH = 80.0;
-        let savedFov = 80.0;
+        // Base Camera Field of View (natural standard 1x lens ~60° long edge matching human-eye perspective)
+        this.fovH = 60.0;
+        let savedFov = 60.0;
         if (typeof localStorage !== 'undefined') {
             const stored = parseFloat(localStorage.getItem('ar_fov_long'));
-            // If stored value is valid, migrate legacy 66° default to 80° widest default, otherwise keep custom setting
-            if (!isNaN(stored) && stored >= 45 && stored <= 90) {
-                savedFov = (stored === 66.0) ? 80.0 : stored;
+            // Migrate legacy 80° (forced ultra-wide) and 66° defaults to natural 60°; preserve custom calibrations
+            if (!isNaN(stored) && stored >= 40 && stored <= 90) {
+                savedFov = (stored === 80.0 || stored === 66.0) ? 60.0 : stored;
             }
         }
         this.fovLong = savedFov;
@@ -74,8 +78,9 @@ export class ARView {
     }
 
     setFov(fovDeg) {
-        if (typeof fovDeg === 'number' && fovDeg >= 45 && fovDeg <= 90) {
+        if (typeof fovDeg === 'number' && fovDeg >= 40 && fovDeg <= 90) {
             this.fovLong = fovDeg;
+            this.fovH = fovDeg;
             if (typeof localStorage !== 'undefined') {
                 localStorage.setItem('ar_fov_long', fovDeg.toString());
             }
@@ -209,27 +214,12 @@ export class ARView {
         }
 
         try {
+            // Standard 1x back camera matching human-eye perspective (avoid distorted 0.5x ultra-wide)
             const videoConstraints = {
                 facingMode: { ideal: this.facingMode },
                 width: { ideal: 1280, max: 1920 },
                 height: { ideal: 720, max: 1080 }
             };
-
-            // On multi-camera devices, prioritize the ultra-wide/wide camera
-            if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-                try {
-                    const devices = await navigator.mediaDevices.enumerateDevices();
-                    const videoDevices = devices.filter(d => d.kind === 'videoinput');
-                    const ultrawide = videoDevices.find(d => {
-                        const lbl = (d.label || '').toLowerCase();
-                        return (lbl.includes('ultra') || lbl.includes('0.5') || lbl.includes('wide')) &&
-                               (lbl.includes('back') || lbl.includes('rear') || lbl.includes('environment') || !lbl.includes('front'));
-                    });
-                    if (ultrawide && ultrawide.deviceId) {
-                        videoConstraints.deviceId = { ideal: ultrawide.deviceId };
-                    }
-                } catch (_) {}
-            }
 
             this.stream = await navigator.mediaDevices.getUserMedia({
                 video: videoConstraints,
@@ -238,17 +228,21 @@ export class ARView {
             this.video.srcObject = this.stream;
             await this.video.play();
             this.cameraActive = true;
+            this.currentZoom = 1.0;
 
-            // Default hardware zoom to the widest angle (minimum zoom level, e.g. 0.5x)
+            // Default hardware zoom to natural 1.0x clamped to supported sensor range
             try {
                 const track = this.stream.getVideoTracks ? this.stream.getVideoTracks()[0] : null;
                 if (track && track.getCapabilities) {
                     const caps = track.getCapabilities();
                     if (caps && caps.zoom) {
-                        const minZoom = caps.zoom.min !== undefined ? caps.zoom.min : 1.0;
+                        const minZ = caps.zoom.min !== undefined ? caps.zoom.min : 1.0;
+                        const maxZ = caps.zoom.max !== undefined ? caps.zoom.max : 1.0;
+                        const targetZoom = Math.min(maxZ, Math.max(minZ, 1.0));
                         await track.applyConstraints({
-                            advanced: [{ zoom: minZoom }]
+                            advanced: [{ zoom: targetZoom }]
                         });
+                        this.currentZoom = targetZoom;
                     }
                 }
             } catch (_) {}
@@ -257,6 +251,7 @@ export class ARView {
         } catch (err) {
             console.warn("Camera start failed:", err);
             this.cameraActive = false;
+            this.currentZoom = 1.0;
             throw err;
         }
     }
@@ -270,6 +265,7 @@ export class ARView {
             this.video.srcObject = null;
         }
         this.cameraActive = false;
+        this.currentZoom = 1.0;
     }
 
     async requestDeviceOrientation() {
@@ -279,21 +275,21 @@ export class ARView {
     /**
      * Computes the optical focal length in canvas pixels.
      * When camera is active, accurately matches the camera's physical sensor
-     * aspect ratio and center-crop scale to eliminate drifting.
+     * aspect ratio, center-crop scale, and zoom multiplier to eliminate drifting.
      */
     getFocalLengthPixels() {
         const vw = this.video?.videoWidth;
         const vh = this.video?.videoHeight;
 
         if (this.cameraActive && vw && vh) {
-            // Standard smartphone main wide lens FOV along the long sensor edge
+            // Standard smartphone main lens FOV along the long sensor edge
             const fovMajorRad = (this.fovLong * Math.PI) / 180.0;
             const videoLong = Math.max(vw, vh);
             const f_video = (videoLong * 0.5) / Math.tan(fovMajorRad * 0.5);
 
-            // Scale factor applied during cover-crop onto canvas
+            // Scale factor applied during cover-crop onto canvas + active zoom
             const scale = Math.max(this.width / vw, this.height / vh);
-            return f_video * scale;
+            return f_video * scale * (this.currentZoom || 1.0);
         }
 
         // Virtual 360° dome fallback
@@ -365,9 +361,85 @@ export class ARView {
         this.ctx.drawImage(this.video, sx, sy, sw, sh, 0, 0, this.width, this.height);
     }
 
+    /**
+     * Syncs SkySphere cached ENU trajectory splines when ephemeris data changes.
+     */
+    _syncSkySphereCache() {
+        if (this._cachedSunTrajRef !== this.sunTrajectory ||
+            this._cachedMoonTrajRef !== this.moonTrajectory) {
+            this._cachedSunTrajRef = this.sunTrajectory;
+            this._cachedMoonTrajRef = this.moonTrajectory;
+            this.skySphere.updateTrajectories(this.sunTrajectory, this.moonTrajectory);
+        }
+    }
+
+    /**
+     * Rotates a cached ENU Vec3 ({x,y,z}) into camera space using invQ,
+     * and strokes a 3D near-plane-clipped polyline with zero per-frame trig.
+     */
+    _traceClippedCurve(ctx, enuPoints, invQ, f_px, cx, cy) {
+        const nearZ = 0.02;
+        const maxJump = Math.max(this.width, this.height) * 1.4;
+        let prevCam = null;
+        let prevDrawn = false;
+        let prevSx = 0;
+        let prevSy = 0;
+
+        for (let i = 0; i < enuPoints.length; ++i) {
+            const p = enuPoints[i];
+            const vCam = quatRotate(invQ, [p.x, p.y, p.z]);
+
+            if (prevCam !== null) {
+                const z1 = prevCam[2];
+                const z2 = vCam[2];
+                if (z1 >= nearZ || z2 >= nearZ) {
+                    let c1 = prevCam;
+                    let c2 = vCam;
+                    if (z1 < nearZ) {
+                        const t = (nearZ - z1) / (z2 - z1);
+                        c1 = [prevCam[0] + t * (vCam[0] - prevCam[0]), prevCam[1] + t * (vCam[1] - prevCam[1]), nearZ];
+                        prevDrawn = false;
+                    } else if (z2 < nearZ) {
+                        const t = (nearZ - z1) / (z2 - z1);
+                        c2 = [prevCam[0] + t * (vCam[0] - prevCam[0]), prevCam[1] + t * (vCam[1] - prevCam[1]), nearZ];
+                    }
+
+                    const x1 = cx + f_px * (c1[0] / c1[2]);
+                    const y1 = cy + f_px * (c1[1] / c1[2]);
+                    const x2 = cx + f_px * (c2[0] / c2[2]);
+                    const y2 = cy + f_px * (c2[1] / c2[2]);
+
+                    const margin = 240;
+                    const inBounds = !(
+                        (x1 < -margin && x2 < -margin) ||
+                        (x1 > this.width + margin && x2 > this.width + margin) ||
+                        (y1 < -margin && y2 < -margin) ||
+                        (y1 > this.height + margin && y2 > this.height + margin)
+                    );
+
+                    if (inBounds && Math.hypot(x2 - x1, y2 - y1) < maxJump) {
+                        if (!prevDrawn || Math.hypot(x1 - prevSx, y1 - prevSy) > 2.0) {
+                            ctx.moveTo(x1, y1);
+                        }
+                        ctx.lineTo(x2, y2);
+                        prevDrawn = (z2 >= nearZ);
+                        prevSx = x2;
+                        prevSy = y2;
+                    } else {
+                        prevDrawn = false;
+                    }
+                } else {
+                    prevDrawn = false;
+                }
+            }
+            prevCam = vCam;
+        }
+    }
+
     render() {
         // Smoothly update orientation quaternion via SLERP
         this.fusion.update();
+        this._syncSkySphereCache();
 
         const ctx = this.ctx;
         ctx.clearRect(0, 0, this.width, this.height);
@@ -394,13 +466,13 @@ export class ARView {
             this.drawCompassTape();
         }
 
-        // 3. Trajectories
-        if (this.showSunPath && this.sunTrajectory.length > 0) {
-            this.drawTrajectory(this.sunTrajectory, '#ffb703', 'rgba(251, 133, 0, 0.4)', 'sun');
+        // 3. Trajectories (cached SkySphere ENU splines)
+        if (this.showSunPath && this.skySphere.sunCurve.length > 0) {
+            this.drawTrajectory(this.skySphere.sunCurve, this.skySphere.sunHourlyMarkers, '#ffb703', 'rgba(251, 133, 0, 0.4)', 'sun');
         }
 
-        if (this.showMoonPath && this.moonTrajectory.length > 0) {
-            this.drawTrajectory(this.moonTrajectory, '#38bdf8', 'rgba(129, 140, 248, 0.4)', 'moon');
+        if (this.showMoonPath && this.skySphere.moonCurve.length > 0) {
+            this.drawTrajectory(this.skySphere.moonCurve, this.skySphere.moonHourlyMarkers, '#38bdf8', 'rgba(129, 140, 248, 0.4)', 'moon');
         }
 
         // 4. Current Sun and Moon discs
@@ -447,49 +519,41 @@ export class ARView {
         const ctx = this.ctx;
         ctx.save();
 
-        const pitchSteps = [0, 15, 30, 45, 60, -15, -30];
+        const invQ = this.fusion.getInverseQuaternion();
+        const f_px = this.getFocalLengthPixels();
+        const cx = this.width * 0.5;
+        const cy = this.height * 0.5;
 
-        for (const p of pitchSteps) {
-            if (Math.abs(p - this.pitch) > 75) continue;
+        // 1. Static Horizon Ring (0°) from SkySphere cache (zero per-frame trig)
+        ctx.beginPath();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([]);
+        this._traceClippedCurve(ctx, this.skySphere.horizonRing, invQ, f_px, cx, cy);
+        ctx.stroke();
 
-            const isZero = (p === 0);
+        const labelAz = (this.heading - 30.0 + 3600.0) % 360.0;
+        const hLabelPt = this.projectToScreen(labelAz, 0);
+        if (hLabelPt.visible) {
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.95)';
+            ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+            ctx.fillText('HORIZON 0°', Math.max(16, hLabelPt.x), hLabelPt.y - 6);
+        }
+
+        // 2. Altitude Parallels from SkySphere cache (solid thin lines eliminate dash crawl)
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 1;
+        for (const ring of this.skySphere.altitudeRings) {
+            const p = ring.altitude;
+            if (Math.abs(p - this.pitch) > 78) continue;
+
             ctx.beginPath();
-            ctx.strokeStyle = isZero ? 'rgba(56, 189, 248, 0.85)' : 'rgba(255, 255, 255, 0.18)';
-            ctx.lineWidth = isZero ? 2 : 1;
-            if (!isZero) ctx.setLineDash([4, 6]);
-            else ctx.setLineDash([]);
-
-            // Sample altitude circle across visible azimuth span in 3D anchored to fixed world grid
-            const span = 85.0;
-            const step = 3.5;
-            const startAz = Math.floor((this.heading - span) / step) * step;
-            const endAz = Math.ceil((this.heading + span) / step) * step;
-            let firstPt = true;
-            for (let a = startAz; a <= endAz; a += step) {
-                const az = ((a % 360.0) + 360.0) % 360.0;
-                const pt = this.projectToScreen(az, p);
-                if (pt.visible) {
-                    if (firstPt) {
-                        ctx.moveTo(pt.x, pt.y);
-                        firstPt = false;
-                    } else {
-                        ctx.lineTo(pt.x, pt.y);
-                    }
-                } else {
-                    firstPt = true;
-                }
-            }
+            this._traceClippedCurve(ctx, ring.points, invQ, f_px, cx, cy);
             ctx.stroke();
 
-            // Label
-            const labelAz = (this.heading - 35.0 + 3600.0) % 360.0;
-            const labelPt = this.projectToScreen(labelAz, p);
-            if (labelPt.visible) {
-                if (isZero) {
-                    ctx.fillStyle = 'rgba(56, 189, 248, 0.95)';
-                    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
-                    ctx.fillText('HORIZON 0°', Math.max(16, labelPt.x), labelPt.y - 6);
-                } else if (Math.abs(p) <= 45) {
+            if (Math.abs(p) <= 60) {
+                const labelPt = this.projectToScreen(labelAz, p);
+                if (labelPt.visible) {
                     ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
                     ctx.font = '500 10px monospace';
                     ctx.fillText(`${p > 0 ? '+' : ''}${p}°`, Math.max(16, labelPt.x), labelPt.y - 4);
@@ -576,38 +640,19 @@ export class ARView {
         ctx.restore();
     }
 
-    drawTrajectory(points, colorMain, colorGlow, type) {
-        if (!points || points.length === 0) return;
+    drawTrajectory(curvePoints, markers, colorMain, colorGlow, type) {
+        if (!curvePoints || curvePoints.length === 0) return;
         const ctx = this.ctx;
         ctx.save();
 
-        // 1. Draw smooth curve segments
-        let isDrawing = false;
-        let lastProj = null;
+        const invQ = this.fusion.getInverseQuaternion();
+        const f_px = this.getFocalLengthPixels();
+        const cx = this.width * 0.5;
+        const cy = this.height * 0.5;
 
+        // 1. Draw smooth 3D clipped curve from cached SkySphere ENU spline
         ctx.beginPath();
-        for (let i = 0; i < points.length; ++i) {
-            const pt = points[i];
-            const proj = this.projectToScreen(pt.azimuth, pt.altitude);
-
-            if (proj.visible) {
-                if (!isDrawing) {
-                    ctx.moveTo(proj.x, proj.y);
-                    isDrawing = true;
-                } else {
-                    // Check if gap is unreasonably large across screen boundary
-                    if (lastProj && Math.hypot(proj.x - lastProj.x, proj.y - lastProj.y) > this.width * 0.9) {
-                        ctx.moveTo(proj.x, proj.y);
-                    } else {
-                        ctx.lineTo(proj.x, proj.y);
-                    }
-                }
-                lastProj = proj;
-            } else {
-                isDrawing = false;
-                lastProj = null;
-            }
-        }
+        this._traceClippedCurve(ctx, curvePoints, invQ, f_px, cx, cy);
 
         // Neon Glow Pass (GPU performant: two-stroke pass instead of shadowBlur)
         ctx.strokeStyle = colorGlow;
@@ -620,40 +665,43 @@ export class ARView {
         if (type === 'moon') ctx.setLineDash([6, 5]);
         ctx.stroke();
 
-        // 2. Draw Hourly Time Markers
-        if (this.showTimeLabels) {
+        // 2. Draw Hourly Time Markers from precomputed ENU vectors
+        if (this.showTimeLabels && markers && markers.length > 0) {
             ctx.setLineDash([]);
-            for (let i = 0; i < points.length; ++i) {
-                const pt = points[i];
-                if (pt.minute === 0 && pt.hour % 2 === 0) {
-                    const proj = this.projectToScreen(pt.azimuth, pt.altitude);
-                    if (!proj.visible) continue;
+            ctx.font = '600 10px monospace';
+            ctx.textAlign = 'center';
+            const margin = 120;
+            for (let i = 0; i < markers.length; ++i) {
+                const mk = markers[i];
+                const vCam = quatRotate(invQ, [mk.enu.x, mk.enu.y, mk.enu.z]);
+                if (vCam[2] <= 0.02) continue;
 
-                    // Tick dot
-                    ctx.beginPath();
-                    ctx.arc(proj.x, proj.y, 4, 0, 2 * Math.PI);
-                    ctx.fillStyle = pt.isAboveHorizon ? colorMain : 'rgba(255, 255, 255, 0.4)';
-                    ctx.fill();
+                const sx = cx + f_px * (vCam[0] / vCam[2]);
+                const sy = cy + f_px * (vCam[1] / vCam[2]);
+                if (sx < -margin || sx > this.width + margin || sy < -margin || sy > this.height + margin) continue;
 
-                    // Pill label
-                    const label = pt.timeStr;
-                    ctx.font = '600 10px monospace';
-                    const textWidth = ctx.measureText(label).width;
+                // Tick dot
+                ctx.beginPath();
+                ctx.arc(sx, sy, 4, 0, 2 * Math.PI);
+                ctx.fillStyle = mk.isAboveHorizon ? colorMain : 'rgba(255, 255, 255, 0.4)';
+                ctx.fill();
 
-                    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-                    ctx.strokeStyle = colorMain;
-                    ctx.lineWidth = 1;
-                    const pillX = proj.x - textWidth * 0.5 - 4;
-                    const pillY = proj.y - 20;
+                // Pill label
+                const label = mk.timeStr;
+                const textWidth = ctx.measureText(label).width;
 
-                    this.roundRect(ctx, pillX, pillY, textWidth + 8, 15, 4);
-                    ctx.fill();
-                    ctx.stroke();
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+                ctx.strokeStyle = colorMain;
+                ctx.lineWidth = 1;
+                const pillX = sx - textWidth * 0.5 - 4;
+                const pillY = sy - 20;
 
-                    ctx.fillStyle = '#ffffff';
-                    ctx.textAlign = 'center';
-                    ctx.fillText(label, proj.x, pillY + 11);
-                }
+                this.roundRect(ctx, pillX, pillY, textWidth + 8, 15, 4);
+                ctx.fill();
+                ctx.stroke();
+
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(label, sx, pillY + 11);
             }
         }
 

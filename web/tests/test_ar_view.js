@@ -262,34 +262,35 @@ ar.stopCamera();
 mockToggleCam.classList.remove('active');
 assert.strictEqual(ar.cameraActive, false);
 assert.strictEqual(mockToggleCam.classList.contains('active'), false);
-// TEST 10: Widest Angle Camera & FOV Defaults
-console.log("[TEST 10] Widest Angle Camera & FOV Defaults...");
-const arWidest = new ARView('ar-canvas', 'camera-video');
-assert.strictEqual(arWidest.fovLong, 80.0, "fovLong should default to widest angle 80°");
-assert.strictEqual(arWidest.fovH, 80.0, "fovH should default to widest angle 80°");
+// TEST 10: Natural 60° FOV Default, Legacy Migration & Standard 1x Zoom Camera
+console.log("[TEST 10] Natural 60° FOV Default & Standard 1x Camera...");
+const arNatural = new ARView('ar-canvas', 'camera-video');
+assert.strictEqual(arNatural.fovLong, 60.0, "fovLong should default to natural 60°");
+assert.strictEqual(arNatural.fovH, 60.0, "fovH should default to natural 60°");
 
-// Test legacy migration: if localStorage had 66.0, it should be migrated to 80.0
+// Test legacy migration: if localStorage had 80.0 or 66.0, it should migrate to natural 60.0
 global.localStorage = {
-    _data: { 'ar_fov_long': '66' },
+    _data: { 'ar_fov_long': '80' },
     getItem(k) { return this._data[k]; },
     setItem(k, v) { this._data[k] = v; }
 };
-const arMigrate = new ARView('ar-canvas', 'camera-video');
-assert.strictEqual(arMigrate.fovLong, 80.0, "Legacy 66° default should migrate to 80° widest default");
+const arMigrate80 = new ARView('ar-canvas', 'camera-video');
+assert.strictEqual(arMigrate80.fovLong, 60.0, "Legacy 80° forced ultra-wide default should migrate to natural 60°");
+
+global.localStorage._data['ar_fov_long'] = '66';
+const arMigrate66 = new ARView('ar-canvas', 'camera-video');
+assert.strictEqual(arMigrate66.fovLong, 60.0, "Legacy 66° default should migrate to natural 60°");
 
 // Test custom user calibration: custom values (e.g. 72°) should be preserved
 global.localStorage._data['ar_fov_long'] = '72';
 const arCustom = new ARView('ar-canvas', 'camera-video');
 assert.strictEqual(arCustom.fovLong, 72.0, "Custom calibrated FOV (72°) should be preserved");
 
-// Test ultra-wide camera enumeration & minZoom constraint application
+// Test standard 1x camera selection (does NOT force ultra-wide deviceId) and 1.0x zoom clamp
 let appliedConstraints = null;
-global.navigator.mediaDevices.enumerateDevices = async () => [
-    { kind: 'videoinput', deviceId: 'cam-main', label: 'Back Camera 1x' },
-    { kind: 'videoinput', deviceId: 'cam-ultra', label: 'Back Ultra-Wide Camera 0.5x' }
-];
 global.navigator.mediaDevices.getUserMedia = async (constraints) => {
-    assert.strictEqual(constraints.video.deviceId.ideal, 'cam-ultra', "Should select ultra-wide camera");
+    assert.strictEqual(constraints.video.deviceId, undefined, "Should use standard environment camera, not forced ultra-wide deviceId");
+    assert.strictEqual(constraints.video.facingMode.ideal, 'environment');
     return {
         getTracks: () => [{ stop: () => {} }],
         getVideoTracks: () => [{
@@ -299,12 +300,18 @@ global.navigator.mediaDevices.getUserMedia = async (constraints) => {
         }]
     };
 };
-await arWidest.startCamera();
+await arNatural.startCamera();
 assert.ok(appliedConstraints, "Should apply zoom constraints");
-assert.strictEqual(appliedConstraints.advanced[0].zoom, 0.5, "Should apply minimum zoom (widest view)");
-arWidest.stopCamera();
+assert.strictEqual(appliedConstraints.advanced[0].zoom, 1.0, "Should default to natural 1.0x zoom rather than 0.5x ultra-wide");
+assert.strictEqual(arNatural.currentZoom, 1.0);
+// Verify focal length scales proportionally with camera zoom
+const f1x = arNatural.getFocalLengthPixels();
+arNatural.currentZoom = 2.0;
+const f2x = arNatural.getFocalLengthPixels();
+assert.ok(Math.abs(f2x - f1x * 2.0) < 1e-6, "Focal length should scale linearly with active camera zoom");
+arNatural.stopCamera();
 
-console.log("  ✓ Widest Angle Camera & FOV Defaults PASSED!");
+console.log("  ✓ Natural 60° FOV & Standard 1x Camera PASSED!");
 
 console.log("\n>>> ALL ARVIEW INTEGRATION TESTS PASSED! <<<\n");
 
