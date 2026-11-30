@@ -114,6 +114,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
   bool _showMeteors = true;
   bool _show3DCompass = true;
 
+  // Lazy ephemeris staleness keys so high-frequency timeline scrubbing skips hidden layers/tabs
+  String? _mwEpochKey;
+  String? _constEpochKey;
+  String? _meteorEpochKey;
+  String? _cometEpochKey;
+
   Timer? _snapshotTimer;
 
   @override
@@ -191,12 +197,16 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
     _updateCurrentTimePos();
   }
 
-  void _updateCurrentTimePos() {
+  String _currentTimeEpochKey() =>
+      '${_selectedDate.year}-${_selectedDate.month}-${_selectedDate.day}:$_minuteOfDay:${_location.latitude.toStringAsFixed(3)}:${_location.longitude.toStringAsFixed(3)}';
+
+  void _updateCurrentTimePos({bool forceAll = false}) {
     final h = _minuteOfDay ~/ 60;
     final min = _minuteOfDay % 60;
     final offset = _location.utcOffsetHours;
     final lat = _location.latitude;
     final lon = _location.longitude;
+    final epochKey = _currentTimeEpochKey();
 
     _currentSunPos = LandscapeEngineBridge.calculateSunPosition(
       date: _selectedDate,
@@ -223,43 +233,60 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
       utcOffset: offset,
     );
 
-    _milkyWay = LandscapeEngineBridge.calculateMilkyWay(
-      date: _selectedDate,
-      hour: h,
-      minute: min,
-      utcOffset: offset,
-      lat: lat,
-      lon: lon,
-    );
+    final needMw = forceAll || _mwEpochKey == null || (_showMilkyWay && (_currentTabIndex == 0 || _currentTabIndex == 2));
+    if (needMw && _mwEpochKey != epochKey) {
+      _milkyWay = LandscapeEngineBridge.calculateMilkyWay(
+        date: _selectedDate,
+        hour: h,
+        minute: min,
+        utcOffset: offset,
+        lat: lat,
+        lon: lon,
+      );
+      _mwEpochKey = epochKey;
+    }
 
-    _constellations = LandscapeEngineBridge.calculateConstellations(
-      date: _selectedDate,
-      hour: h,
-      minute: min,
-      utcOffset: offset,
-      lat: lat,
-      lon: lon,
-      selectedIds: _selectedConstellationIds,
-    );
+    final needConst = forceAll || _constEpochKey == null || _currentTabIndex == 1 || (_showConstellations && (_currentTabIndex == 0 || _currentTabIndex == 2));
+    final constKey = '$epochKey:${_selectedConstellationIds.join(",")}';
+    if (needConst && _constEpochKey != constKey) {
+      _constellations = LandscapeEngineBridge.calculateConstellations(
+        date: _selectedDate,
+        hour: h,
+        minute: min,
+        utcOffset: offset,
+        lat: lat,
+        lon: lon,
+        selectedIds: _selectedConstellationIds,
+      );
+      _constEpochKey = constKey;
+    }
 
-    _meteorShowers = MeteorShowerPosition.calculateAll(
-      date: _selectedDate,
-      hour: h,
-      minute: min,
-      utcOffset: offset,
-      latitude: lat,
-      longitude: lon,
-      moonIlluminationFraction: _moonPhase.illuminationFraction,
-    );
+    final needMeteors = forceAll || _meteorEpochKey == null || _currentTabIndex == 1 || (_showMeteors && _currentTabIndex == 0);
+    if (needMeteors && _meteorEpochKey != epochKey) {
+      _meteorShowers = MeteorShowerPosition.calculateAll(
+        date: _selectedDate,
+        hour: h,
+        minute: min,
+        utcOffset: offset,
+        latitude: lat,
+        longitude: lon,
+        moonIlluminationFraction: _moonPhase.illuminationFraction,
+      );
+      _meteorEpochKey = epochKey;
+    }
 
-    _comets = CometPosition.calculateAll(
-      date: _selectedDate,
-      hour: h,
-      minute: min,
-      utcOffset: offset,
-      latitude: lat,
-      longitude: lon,
-    );
+    final needComets = forceAll || _cometEpochKey == null || _currentTabIndex == 1;
+    if (needComets && _cometEpochKey != epochKey) {
+      _comets = CometPosition.calculateAll(
+        date: _selectedDate,
+        hour: h,
+        minute: min,
+        utcOffset: offset,
+        latitude: lat,
+        longitude: lon,
+      );
+      _cometEpochKey = epochKey;
+    }
   }
 
   void _openConstellationPicker() async {
@@ -578,6 +605,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                                 if (!_showMilkyWay) {
                                   _showMilkyWay = true;
                                   _milkyWayMode = MilkyWayDisplayMode.virtual;
+                                  _updateCurrentTimePos();
                                 } else if (_milkyWayMode == MilkyWayDisplayMode.virtual) {
                                   _milkyWayMode = MilkyWayDisplayMode.line;
                                 } else {
@@ -612,6 +640,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                             onTap: () {
                               setState(() {
                                 _showConstellations = !_showConstellations;
+                                if (_showConstellations) _updateCurrentTimePos();
                               });
                             },
                           ),
@@ -652,6 +681,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
                             onTap: () {
                               setState(() {
                                 _showMeteors = !_showMeteors;
+                                if (_showMeteors) _updateCurrentTimePos();
                               });
                             },
                           ),
@@ -802,10 +832,12 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
             ),
           ),
 
-          // Bottom 24h Timeline Scrubber
+          // Bottom 24h Timeline Scrubber with quick-jump photographer presets
           TimelineScrubber(
             currentMinute: _minuteOfDay,
+            solarTimes: _solarTimes,
             onMinuteChanged: (val) {
+              if (val == _minuteOfDay && !_isLiveTime) return;
               setState(() {
                 _minuteOfDay = val;
                 _isLiveTime = false;
@@ -830,6 +862,7 @@ class _MainHomeScreenState extends State<MainHomeScreen> {
         onDestinationSelected: (idx) {
           setState(() {
             _currentTabIndex = idx;
+            _updateCurrentTimePos();
           });
           if (idx == 2) {
             SensorService().ensurePermissions();
