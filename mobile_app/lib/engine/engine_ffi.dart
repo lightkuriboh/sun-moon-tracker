@@ -567,11 +567,7 @@ class LandscapeEngineBridge {
     final x = math.sin(delta) * math.cos(phi) - math.cos(delta) * math.sin(phi) * math.cos(hourAngle);
     double az = (math.atan2(y, x) * 180.0 / math.pi) % 360.0;
     if (az < 0) az += 360.0;
-    double visualAlt = alt;
-    if (alt >= -1.0) {
-      final hRef = math.max(alt, -0.5);
-      visualAlt += (1.02 / math.tan((hRef + 10.3 / (hRef + 5.11)) * math.pi / 180.0)) / 60.0;
-    }
+    final visualAlt = alt + _atmosphericRefraction(alt);
     return CelestialPosition(azimuth: az, altitude: visualAlt, distance: 1.0, isAboveHorizon: visualAlt > -0.833);
   }
 
@@ -673,16 +669,21 @@ class LandscapeEngineBridge {
     final phiRad = lat * math.pi / 180.0;
     final decRad = decDeg * math.pi / 180.0;
 
-    final mparDeg = math.asin(1.0 / r) * 180.0 / math.pi;
-    final gDeg = math.atan(math.tan(phiRad) / math.cos(hRad)) * 180.0 / math.pi;
-    final gRad = gDeg * math.pi / 180.0;
-    final topDecRad = decRad -
-        (mparDeg * math.sin(gRad - decRad) / math.sin(gRad)) * math.pi / 180.0;
-    final topRaRad = (raDeg * math.pi / 180.0) -
-        (mparDeg * math.cos(phiRad) * math.sin(hRad) / math.cos(decRad)) *
-            math.pi /
-            180.0;
-    final topHRad = (lstDeg * math.pi / 180.0) - topRaRad;
+    // Exact, singularity-free 3D topocentric parallax correction
+    // (valid everywhere including Equator lat=0°, Poles lat=±90°, and H=±90°)
+    final sinPi = 1.0 / r;
+    final cosDec = math.cos(decRad);
+    final sinDec = math.sin(decRad);
+    final cosH = math.cos(hRad);
+    final sinH = math.sin(hRad);
+    final cosPhi = math.cos(phiRad);
+    final sinPhi = math.sin(phiRad);
+
+    final xT = cosDec * cosH - sinPi * cosPhi;
+    final yT = cosDec * sinH;
+    final zT = sinDec - sinPi * sinPhi;
+    final topHRad = math.atan2(yT, xT);
+    final topDecRad = math.atan2(zT, math.sqrt(xT * xT + yT * yT));
 
     final sinAlt = math.sin(phiRad) * math.sin(topDecRad) +
         math.cos(phiRad) * math.cos(topDecRad) * math.cos(topHRad);
@@ -694,11 +695,8 @@ class LandscapeEngineBridge {
         math.cos(topDecRad) * math.sin(phiRad) * math.cos(topHRad);
     double azDeg = (math.atan2(yAz, xAz) * 180.0 / math.pi + 360.0) % 360.0;
 
-    // Atmospheric refraction
-    double visualAlt = altDeg;
-    if (altDeg > -1.0) {
-      visualAlt += (1.02 / math.tan((altDeg + 10.3 / (altDeg + 5.11)) * math.pi / 180.0)) / 60.0;
-    }
+    // Atmospheric refraction (Saemundsson with continuous taper over [-2.0°, -0.5°])
+    final visualAlt = altDeg + _atmosphericRefraction(altDeg);
 
     return CelestialPosition(
       azimuth: azDeg,
@@ -706,6 +704,16 @@ class LandscapeEngineBridge {
       distance: r * 6378.137, // Earth radii to km (~384,400 km)
       isAboveHorizon: visualAlt > -0.583,
     );
+  }
+
+  static double _atmosphericRefraction(double altDeg) {
+    if (altDeg <= -2.0) return 0.0;
+    final h = math.max(altDeg, -0.5);
+    final rDeg = (1.02 / math.tan((h + 10.3 / (h + 5.11)) * math.pi / 180.0)) / 60.0;
+    if (altDeg < -0.5) {
+      return rDeg * ((altDeg + 2.0) / 1.5);
+    }
+    return rDeg;
   }
 
   static SolarTimesData _dartSolarTimes(DateTime d, double utcOffset, double lat, double lon) {
@@ -852,18 +860,47 @@ class LandscapeEngineBridge {
     final hours = <double>[];
     double maxAlt = -999.0;
     double maxAltHour = 12.0;
+    int maxIdx = 0;
+
+    double moonAltAt(double hLocal) {
+      final totalMins = hLocal * 60.0;
+      final hInt = totalMins.floor() ~/ 60;
+      final remMins = totalMins - hInt * 60.0;
+      final minInt = remMins.floor();
+      final secFrac = (remMins - minInt) / 60.0;
+      // Evaluate continuous hour by adjusting utcOffset slightly for sub-minute fractional offset
+      return _dartMoonPosition(d, hInt, minInt, utcOffset - secFrac / 60.0, lat, lon).altitude;
+    }
 
     for (int i = 0; i <= samples; ++i) {
       final hFraction = i * (24.0 / samples);
       hours.add(hFraction);
-      final hInt = hFraction.floor();
-      final minInt = ((hFraction - hInt) * 60).round();
-      final pos = _dartMoonPosition(d, hInt, minInt, utcOffset, lat, lon);
-      alts.add(pos.altitude);
+      final alt = moonAltAt(hFraction);
+      alts.add(alt);
 
-      if (pos.altitude > maxAlt) {
-        maxAlt = pos.altitude;
+      if (alt > maxAlt) {
+        maxAlt = alt;
         maxAltHour = hFraction;
+        maxIdx = i;
+      }
+    }
+
+    // Parabolic vertex refinement for sub-minute lunar transit accuracy
+    if (maxIdx > 0 && maxIdx < samples) {
+      final y0 = alts[maxIdx - 1];
+      final y1 = alts[maxIdx];
+      final y2 = alts[maxIdx + 1];
+      final denom = y0 - 2.0 * y1 + y2;
+      if (denom.abs() > 1e-9) {
+        final delta = 0.5 * (y0 - y2) / denom;
+        if (delta >= -1.0 && delta <= 1.0) {
+          final refinedH = hours[maxIdx] + delta * (24.0 / samples);
+          final refinedAlt = moonAltAt(refinedH);
+          if (refinedAlt >= maxAlt) {
+            maxAlt = refinedAlt;
+            maxAltHour = refinedH;
+          }
+        }
       }
     }
 
@@ -871,13 +908,32 @@ class LandscapeEngineBridge {
     double? riseHour;
     double? setHour;
 
+    double refineCrossing(double hLo, double yLo, double hHi, double yHi) {
+      double a = hLo, b = hHi, ya = yLo, yb = yHi;
+      for (int iter = 0; iter < 6; ++iter) {
+        final mid = 0.5 * (a + b);
+        final ym = moonAltAt(mid) - moonHorizon;
+        if ((ya <= 0.0 && ym <= 0.0) || (ya >= 0.0 && ym >= 0.0)) {
+          a = mid;
+          ya = ym;
+        } else {
+          b = mid;
+          yb = ym;
+        }
+      }
+      final dy = yb - ya;
+      if (dy.abs() > 1e-9) {
+        return a + (-ya / dy).clamp(0.0, 1.0) * (b - a);
+      }
+      return 0.5 * (a + b);
+    }
+
     for (int i = 0; i < samples; ++i) {
       final y1 = alts[i] - moonHorizon;
       final y2 = alts[i + 1] - moonHorizon;
 
-      if (y1 * y2 <= 0.0 && (y2 - y1).abs() > 1e-6) {
-        final fraction = -y1 / (y2 - y1);
-        final crossH = hours[i] + fraction * (hours[i + 1] - hours[i]);
+      if (y1 * y2 <= 0.0 && (y1.abs() > 1e-9 || y2.abs() > 1e-9)) {
+        final crossH = refineCrossing(hours[i], y1, hours[i + 1], y2);
 
         if (y1 < 0.0 && y2 >= 0.0 && riseHour == null) {
           riseHour = crossH;

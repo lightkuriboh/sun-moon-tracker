@@ -280,6 +280,25 @@ function testDeviceOrientationMath() {
     console.log("  ✓ AR Device Orientation pitch & flip tests PASSED!");
 }
 
+// 10. Equator & Polar Lunar Parallax (No sin(g)=0 NaN Singularity) & Sub-Minute Rise/Set
+function testLunarEquatorAndRefinement() {
+    console.log("[TEST 10] Equator/Polar Lunar Parallax & Sub-Minute Rise/Set...");
+    const jd = AstronomyEngine.calculateJulianDate(2026, 9, 25, 22, 0, 0, 7.0);
+    for (const lat of [0.0, 89.5, -89.5]) {
+        const m = AstronomyEngine.calculateMoonPosition(jd, lat, 105.0);
+        assert.ok(Number.isFinite(m.azimuth) && m.azimuth >= 0 && m.azimuth <= 360, `Finite azimuth at lat=${lat}`);
+        assert.ok(Number.isFinite(m.altitude) && m.altitude >= -90 && m.altitude <= 90, `Finite altitude at lat=${lat}`);
+    }
+    const lt = AstronomyEngine.calculateLunarTimes(2026, 9, 25, 7.0, 0.0, 105.0);
+    assert.notStrictEqual(lt.moonrise, '--:--', "Equator moonrise must be valid");
+    assert.notStrictEqual(lt.transit, '--:--', "Equator lunar transit must be valid");
+    const [rh, rm] = lt.moonrise.split(':').map(Number);
+    const jdRise = AstronomyEngine.calculateJulianDate(2026, 9, 25, rh, rm, 0, 7.0);
+    const risePos = AstronomyEngine.calculateMoonPosition(jdRise, 0.0, 105.0);
+    assert.ok(Math.abs(risePos.altitude - (-0.583)) < 0.25, `Refined moonrise alt=${risePos.altitude}`);
+    console.log("  ✓ Equator/Polar Lunar Parallax & Sub-Minute Rise/Set PASSED!");
+}
+
 // Run all test functions
 testJulianDate();
 testSolarPosition();
@@ -290,5 +309,6 @@ testTrajectories();
 testPhotographyTips();
 testARProjectionMath();
 testDeviceOrientationMath();
+testLunarEquatorAndRefinement();
 
-console.log("\n>>> ALL 9 WEB ASTRONOMY & AR TEST SUITES PASSED! <<<\n");
+console.log("\n>>> ALL 10 WEB ASTRONOMY & AR TEST SUITES PASSED! <<<\n");

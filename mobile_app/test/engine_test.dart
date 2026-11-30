@@ -301,5 +301,35 @@ void main() {
         }
       }
     });
+
+    test('Lunar position & times are finite and accurate at Equator (lat=0) and Poles', () {
+      for (final forceFallback in [false, true]) {
+        LandscapeEngineBridge.setForceFallback(forceFallback);
+        for (final lat in [0.0, 89.5, -89.5]) {
+          final m = LandscapeEngineBridge.calculateMoonPosition(
+            date: DateTime(2026, 9, 25),
+            hour: 22,
+            minute: 0,
+            utcOffset: 7.0,
+            lat: lat,
+            lon: 105.0,
+          );
+          expect(m.azimuth.isFinite, isTrue, reason: 'lat=$lat fallback=$forceFallback');
+          expect(m.altitude.isFinite, isTrue, reason: 'lat=$lat fallback=$forceFallback');
+          expect(m.azimuth, inInclusiveRange(0.0, 360.0));
+          expect(m.altitude, inInclusiveRange(-90.0, 90.0));
+        }
+
+        final lt = LandscapeEngineBridge.calculateLunarTimes(
+          date: DateTime(2026, 9, 25),
+          utcOffset: 7.0,
+          lat: 0.0,
+          lon: 105.0,
+        );
+        expect(lt.moonrise, isNot('--:--'));
+        expect(lt.transit, isNot('--:--'));
+      }
+      LandscapeEngineBridge.setForceFallback(false);
+    });
   });
 }

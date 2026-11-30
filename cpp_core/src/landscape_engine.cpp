@@ -59,11 +59,16 @@ double LandscapeEngine::jd_to_unix_timestamp(double jd) {
 }
 
 double LandscapeEngine::atmospheric_refraction(double altitude_deg) {
-    if (altitude_deg < -1.0) return 0.0;
-    // Saemundsson formula for apparent refraction
+    if (altitude_deg <= -2.0) return 0.0;
+    // Saemundsson formula for apparent refraction with smooth C0 taper over [-2.0°, -0.5°]
+    // so apparent altitude stays continuous across the horizon (no 0.5° step jump at -1.0°)
     double h = std::max(altitude_deg, -0.5);
-    double r_arcmin = 1.02 / std::tan(deg_to_rad(h + 10.3 / (h + 5.11)));
-    return r_arcmin / 60.0;
+    double r_deg = (1.02 / std::tan(deg_to_rad(h + 10.3 / (h + 5.11)))) / 60.0;
+    if (altitude_deg < -0.5) {
+        double t = (altitude_deg + 2.0) / 1.5; // 0 at -2.0°, 1 at -0.5°
+        return r_deg * t;
+    }
+    return r_deg;
 }
 
 TimePoint LandscapeEngine::make_timepoint(int year, int month, int day, double hours_local, double utc_offset) {
@@ -273,12 +278,22 @@ CelestialPosition LandscapeEngine::calculate_moon_position(double jd, const Coor
     double phi = deg_to_rad(loc.latitude);
     double dec_rad = deg_to_rad(dec);
 
-    // Parallax in right ascension and declination
-    double mpar = rad_to_deg(std::asin(1.0 / r)); // Horizontal parallax in degrees
-    double g = rad_to_deg(std::atan(std::tan(phi) / std::cos(H)));
-    double topdec = dec_rad - deg_to_rad(mpar * std::sin(deg_to_rad(g) - dec_rad) / std::sin(deg_to_rad(g)));
-    double topra = deg_to_rad(ra) - deg_to_rad(mpar * std::cos(phi) * std::sin(H) / std::cos(dec_rad));
-    double topH = deg_to_rad(lst) - topra;
+    // Exact, singularity-free 3D topocentric parallax correction
+    // (valid everywhere including Equator lat=0°, Poles lat=±90°, and H=±90°)
+    double sin_pi = 1.0 / r; // sin(horizontal parallax)
+    double cos_dec = std::cos(dec_rad);
+    double sin_dec = std::sin(dec_rad);
+    double cos_H = std::cos(H);
+    double sin_H = std::sin(H);
+    double cos_phi = std::cos(phi);
+    double sin_phi = std::sin(phi);
+
+    double x_t = cos_dec * cos_H - sin_pi * cos_phi;
+    double y_t = cos_dec * sin_H;
+    double z_t = sin_dec - sin_pi * sin_phi;
+    double topH = std::atan2(y_t, x_t);
+    double topdec = std::atan2(z_t, std::hypot(x_t, y_t));
+    double topra = deg_to_rad(lst) - topH;
 
     // Convert topocentric to horizontal (altitude / azimuth)
     double sin_alt = std::sin(phi) * std::sin(topdec) + std::cos(phi) * std::cos(topdec) * std::cos(topH);
@@ -469,24 +484,51 @@ LunarTimes LandscapeEngine::calculate_lunar_times(int year, int month, int day, 
     lt.always_up = false;
     lt.always_down = false;
 
-    // Sample moon altitude across the 24 hours of the local day to find rise, set, transit
+    // Sample moon altitude across the 24 hours of the local day, then refine
+    // transit via parabolic interpolation and rise/set via 6-step bisection (<0.5 min precision)
     const int SAMPLES = 48; // every 30 minutes
     std::vector<double> alts(SAMPLES + 1);
     std::vector<double> hours(SAMPLES + 1);
+    const double jd_midnight_utc = calculate_julian_date_utc(year, month, day, 0, 0, 0) - (utc_offset / 24.0);
+
+    auto moon_alt_at = [&](double h_local) -> double {
+        return calculate_moon_position(jd_midnight_utc + h_local / 24.0, loc).altitude;
+    };
 
     double max_alt = -999.0;
     double max_alt_hour = 12.0;
+    int max_idx = 0;
 
     for (int i = 0; i <= SAMPLES; ++i) {
         double h = i * (24.0 / SAMPLES);
         hours[i] = h;
-        double jd = calculate_julian_date_utc(year, month, day, 0, 0, 0) + (h - utc_offset) / 24.0;
-        CelestialPosition mpos = calculate_moon_position(jd, loc);
-        alts[i] = mpos.altitude;
+        double alt = moon_alt_at(h);
+        alts[i] = alt;
 
-        if (mpos.altitude > max_alt) {
-            max_alt = mpos.altitude;
+        if (alt > max_alt) {
+            max_alt = alt;
             max_alt_hour = h;
+            max_idx = i;
+        }
+    }
+
+    // Parabolic vertex refinement for sub-minute lunar transit accuracy
+    if (max_idx > 0 && max_idx < SAMPLES) {
+        double y0 = alts[max_idx - 1];
+        double y1 = alts[max_idx];
+        double y2 = alts[max_idx + 1];
+        double denom = y0 - 2.0 * y1 + y2;
+        if (std::abs(denom) > 1e-9) {
+            double delta = 0.5 * (y0 - y2) / denom;
+            if (delta >= -1.0 && delta <= 1.0) {
+                double step_h = 24.0 / SAMPLES;
+                double refined_h = hours[max_idx] + delta * step_h;
+                double refined_alt = moon_alt_at(refined_h);
+                if (refined_alt >= max_alt) {
+                    max_alt = refined_alt;
+                    max_alt_hour = refined_h;
+                }
+            }
         }
     }
 
@@ -497,21 +539,38 @@ LunarTimes LandscapeEngine::calculate_lunar_times(int year, int month, int day, 
     bool found_rise = false;
     bool found_set = false;
 
+    auto refine_crossing = [&](double h_lo, double y_lo, double h_hi, double y_hi) -> double {
+        double a = h_lo, b = h_hi, ya = y_lo, yb = y_hi;
+        for (int iter = 0; iter < 6; ++iter) {
+            double mid = 0.5 * (a + b);
+            double ym = moon_alt_at(mid) - MOON_HORIZON;
+            if ((ya <= 0.0 && ym <= 0.0) || (ya >= 0.0 && ym >= 0.0)) {
+                a = mid;
+                ya = ym;
+            } else {
+                b = mid;
+                yb = ym;
+            }
+        }
+        double dy = yb - ya;
+        if (std::abs(dy) > 1e-9) {
+            double frac = std::clamp(-ya / dy, 0.0, 1.0);
+            return a + frac * (b - a);
+        }
+        return 0.5 * (a + b);
+    };
+
     for (int i = 0; i < SAMPLES; ++i) {
         double y1 = alts[i] - MOON_HORIZON;
         double y2 = alts[i + 1] - MOON_HORIZON;
 
-        if (y1 * y2 <= 0.0) {
-            // Root crossing: interpolate exact hour
-            double fraction = -y1 / (y2 - y1);
-            double cross_hour = hours[i] + fraction * (hours[i + 1] - hours[i]);
+        if (y1 * y2 <= 0.0 && (std::abs(y1) > 1e-9 || std::abs(y2) > 1e-9)) {
+            double cross_hour = refine_crossing(hours[i], y1, hours[i + 1], y2);
 
             if (y1 < 0.0 && y2 >= 0.0 && !found_rise) {
-                // Rising
                 lt.moonrise = make_timepoint(year, month, day, cross_hour, utc_offset);
                 found_rise = true;
             } else if (y1 >= 0.0 && y2 < 0.0 && !found_set) {
-                // Setting
                 lt.moonset = make_timepoint(year, month, day, cross_hour, utc_offset);
                 found_set = true;
             }

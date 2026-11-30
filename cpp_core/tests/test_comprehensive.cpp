@@ -265,6 +265,27 @@ void test_c_abi_comprehensive() {
     double d_nan = landscape_calculate_magnetic_declination(NAN, 0.0, 2026.5, 0.0);
     assert(d_nan == 0.0);
 
+    // 6. Equator (lat=0) & Polar lunar parallax must be finite (no sin(g)=0 NaN singularity)
+    Coordinates eq_loc{0.0, 105.0};
+    double jd_eq = LandscapeEngine::calculate_julian_date_utc(2026, 9, 25, 15, 0, 0);
+    CelestialPosition m_eq = LandscapeEngine::calculate_moon_position(jd_eq, eq_loc);
+    assert(std::isfinite(m_eq.azimuth) && m_eq.azimuth >= 0.0 && m_eq.azimuth <= 360.0);
+    assert(std::isfinite(m_eq.altitude) && m_eq.altitude >= -90.0 && m_eq.altitude <= 90.0);
+
+    Coordinates pole_loc{89.5, 0.0};
+    CelestialPosition m_pole = LandscapeEngine::calculate_moon_position(jd_eq, pole_loc);
+    assert(std::isfinite(m_pole.azimuth) && std::isfinite(m_pole.altitude));
+
+    // Sub-minute lunar rise/set refinement check (altitude at moonrise should be close to -0.583°)
+    LunarTimes lt_eq = LandscapeEngine::calculate_lunar_times(2026, 9, 25, 7.0, eq_loc);
+    if (lt_eq.moonrise.valid) {
+        double jd_rise = LandscapeEngine::calculate_julian_date_utc(
+            2026, 9, 25, lt_eq.moonrise.hour, lt_eq.moonrise.minute, lt_eq.moonrise.second
+        ) - (7.0 / 24.0);
+        CelestialPosition rise_pos = LandscapeEngine::calculate_moon_position(jd_rise, eq_loc);
+        assert(std::abs(rise_pos.altitude - (-0.583)) < 0.25);
+    }
+
     std::cout << "  ✓ Comprehensive C ABI & engine utility tests PASSED!" << std::endl;
 }
 

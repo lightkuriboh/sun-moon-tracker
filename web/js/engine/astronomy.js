@@ -45,10 +45,14 @@ export class AstronomyEngine {
     }
 
     static atmosphericRefraction(altDeg) {
-        if (altDeg < -1.0) return 0.0;
+        if (altDeg <= -2.0) return 0.0;
+        // Saemundsson formula with continuous taper over [-2.0°, -0.5°] (no 0.5° horizon step jump)
         const h = Math.max(altDeg, -0.5);
-        const rArcmin = 1.02 / Math.tan((h + 10.3 / (h + 5.11)) * this.DEG2RAD);
-        return rArcmin / 60.0;
+        const rDeg = (1.02 / Math.tan((h + 10.3 / (h + 5.11)) * this.DEG2RAD)) / 60.0;
+        if (altDeg < -0.5) {
+            return rDeg * ((altDeg + 2.0) / 1.5);
+        }
+        return rDeg;
     }
 
     static calculateSunPosition(jd, lat, lon) {
@@ -201,11 +205,21 @@ export class AstronomyEngine {
         const phi = lat * this.DEG2RAD;
         const dec_rad = dec * this.DEG2RAD;
 
-        const mpar = Math.asin(1.0 / r) * this.RAD2DEG;
-        const g = Math.atan(Math.tan(phi) / Math.cos(H)) * this.RAD2DEG;
-        const topdec = dec_rad - (mpar * Math.sin((g - dec) * this.DEG2RAD) / Math.sin(g * this.DEG2RAD)) * this.DEG2RAD;
-        const topra = (ra * this.DEG2RAD) - (mpar * Math.cos(phi) * Math.sin(H) / Math.cos(dec_rad)) * this.DEG2RAD;
-        const topH = (lst * this.DEG2RAD) - topra;
+        // Exact, singularity-free 3D topocentric parallax (valid at Equator, Poles, and H=±90°)
+        const sin_pi = 1.0 / r;
+        const cos_dec = Math.cos(dec_rad);
+        const sin_dec = Math.sin(dec_rad);
+        const cos_H = Math.cos(H);
+        const sin_H = Math.sin(H);
+        const cos_phi = Math.cos(phi);
+        const sin_phi = Math.sin(phi);
+
+        const x_t = cos_dec * cos_H - sin_pi * cos_phi;
+        const y_t = cos_dec * sin_H;
+        const z_t = sin_dec - sin_pi * sin_phi;
+        const topH = Math.atan2(y_t, x_t);
+        const topdec = Math.atan2(z_t, Math.hypot(x_t, y_t));
+        const topra = (lst * this.DEG2RAD) - topH;
 
         const sin_alt = Math.sin(phi) * Math.sin(topdec) + Math.cos(phi) * Math.cos(topdec) * Math.cos(topH);
         const alt = Math.asin(Math.max(-1.0, Math.min(1.0, sin_alt)));
@@ -398,19 +412,42 @@ export class AstronomyEngine {
         const SAMPLES = 48;
         const alts = [];
         const hours = [];
+        const jdMidnight = this.calculateJulianDate(year, month, day, 0, 0, 0, utcOffset);
+        const moonAltAt = (hLocal) => this.calculateMoonPosition(jdMidnight + hLocal / 24.0, lat, lon).altitude;
+
         let maxAlt = -999.0;
         let maxAltHour = 12.0;
+        let maxIdx = 0;
 
         for (let i = 0; i <= SAMPLES; ++i) {
             const h = i * (24.0 / SAMPLES);
             hours.push(h);
-            const jd = this.calculateJulianDate(year, month, day, 0, 0, 0, utcOffset) + h / 24.0;
-            const mpos = this.calculateMoonPosition(jd, lat, lon);
-            alts.push(mpos.altitude);
+            const alt = moonAltAt(h);
+            alts.push(alt);
 
-            if (mpos.altitude > maxAlt) {
-                maxAlt = mpos.altitude;
+            if (alt > maxAlt) {
+                maxAlt = alt;
                 maxAltHour = h;
+                maxIdx = i;
+            }
+        }
+
+        // Parabolic vertex refinement for sub-minute lunar transit accuracy
+        if (maxIdx > 0 && maxIdx < SAMPLES) {
+            const y0 = alts[maxIdx - 1];
+            const y1 = alts[maxIdx];
+            const y2 = alts[maxIdx + 1];
+            const denom = y0 - 2.0 * y1 + y2;
+            if (Math.abs(denom) > 1e-9) {
+                const delta = 0.5 * (y0 - y2) / denom;
+                if (delta >= -1.0 && delta <= 1.0) {
+                    const refinedH = hours[maxIdx] + delta * (24.0 / SAMPLES);
+                    const refinedAlt = moonAltAt(refinedH);
+                    if (refinedAlt >= maxAlt) {
+                        maxAlt = refinedAlt;
+                        maxAltHour = refinedH;
+                    }
+                }
             }
         }
 
@@ -418,13 +455,33 @@ export class AstronomyEngine {
         let riseHour = null;
         let setHour = null;
 
+        const refineCrossing = (hLo, yLo, hHi, yHi) => {
+            let a = hLo, b = hHi, ya = yLo, yb = yHi;
+            for (let iter = 0; iter < 6; ++iter) {
+                const mid = 0.5 * (a + b);
+                const ym = moonAltAt(mid) - MOON_HORIZON;
+                if ((ya <= 0.0 && ym <= 0.0) || (ya >= 0.0 && ym >= 0.0)) {
+                    a = mid;
+                    ya = ym;
+                } else {
+                    b = mid;
+                    yb = ym;
+                }
+            }
+            const dy = yb - ya;
+            if (Math.abs(dy) > 1e-9) {
+                const frac = Math.max(0.0, Math.min(1.0, -ya / dy));
+                return a + frac * (b - a);
+            }
+            return 0.5 * (a + b);
+        };
+
         for (let i = 0; i < SAMPLES; ++i) {
             const y1 = alts[i] - MOON_HORIZON;
             const y2 = alts[i + 1] - MOON_HORIZON;
 
-            if (y1 * y2 <= 0.0) {
-                const fraction = -y1 / (y2 - y1);
-                const crossH = hours[i] + fraction * (hours[i + 1] - hours[i]);
+            if (y1 * y2 <= 0.0 && (Math.abs(y1) > 1e-9 || Math.abs(y2) > 1e-9)) {
+                const crossH = refineCrossing(hours[i], y1, hours[i + 1], y2);
 
                 if (y1 < 0.0 && y2 >= 0.0 && riseHour === null) {
                     riseHour = crossH;
