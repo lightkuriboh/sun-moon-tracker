@@ -142,6 +142,16 @@ public:
     // Complete comprehensive ephemeris evaluation
     static EphemerisResult calculate_ephemeris(const DateTime& dt, const Coordinates& loc);
 
+    // Earth Magnetic Declination (degrees, East positive, West negative)
+    // Full degree-12 NOAA/BGS World Magnetic Model (WMM-2025, epoch 2025.0-2030.0)
+    // on the WGS-84 ellipsoid with secular variation.
+    static double calculate_magnetic_declination(
+        double latitude_deg,
+        double longitude_deg,
+        double decimal_year = 2026.0,
+        double altitude_km = 0.0
+    );
+
 private:
     static double normalize_degrees(double deg);
     static double normalize_radians(double rad);

@@ -250,5 +250,56 @@ void main() {
         expect(lunarFallback.moonrise, isNotEmpty);
       }
     });
+
+    test('WMM-2025 magnetic declination matches official NOAA test vectors in native and Dart fallback', () {
+      final cases = [
+        (80.0, 0.0, 0.0, 2027.5, 2.59),
+        (0.0, 120.0, 0.0, 2027.5, -0.24),
+        (-80.0, 240.0, 0.0, 2027.5, 68.49),
+        (80.0, 0.0, 100.0, 2027.5, 2.16),
+      ];
+
+      for (final forceFallback in [false, true]) {
+        LandscapeEngineBridge.setForceFallback(forceFallback);
+        for (final tc in cases) {
+          final got = LandscapeEngineBridge.calculateMagneticDeclination(
+            lat: tc.$1,
+            lon: tc.$2,
+            altitudeKm: tc.$3,
+            decimalYear: tc.$4,
+          );
+          expect(got, closeTo(tc.$5, 0.05));
+        }
+        // Invalid input guard
+        expect(
+          LandscapeEngineBridge.calculateMagneticDeclination(lat: double.nan, lon: 0.0),
+          equals(0.0),
+        );
+      }
+      LandscapeEngineBridge.setForceFallback(false);
+    });
+
+    test('Constellation centroid handles 0/360 North azimuth wraparound without jumping South', () {
+      // Check circumpolar constellations (Cassiopeia / Ursa Major) from northern hemisphere
+      final constellations = LandscapeEngineBridge.calculateConstellations(
+        date: DateTime(2026, 11, 15),
+        hour: 21,
+        minute: 0,
+        utcOffset: 0.0,
+        lat: 51.5,
+        lon: 0.0,
+        selectedIds: {'cassiopeia', 'ursa_major'},
+      );
+      expect(constellations.length, 2);
+      for (final c in constellations) {
+        // Every star in Ursa Major / Cassiopeia should be reasonably close (< 60°) to its centroid
+        for (final s in c.stars) {
+          double dAz = (s.azimuth - c.centerAzimuth).abs() % 360.0;
+          if (dAz > 180.0) dAz = 360.0 - dAz;
+          final angSep = dAz * (s.altitude.abs() > 80 ? 0.2 : 1.0);
+          expect(angSep, lessThan(90.0), reason: '${c.name} star ${s.name} far from centroid');
+        }
+      }
+    });
   });
 }

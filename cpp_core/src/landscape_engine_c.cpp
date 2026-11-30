@@ -160,3 +160,14 @@ int landscape_calculate_moon_trajectory(
     }
     return count;
 }
+
+double landscape_calculate_magnetic_declination(
+    double latitude,
+    double longitude,
+    double decimal_year,
+    double altitude_km
+) {
+    return LandscapeEngine::calculate_magnetic_declination(
+        latitude, longitude, decimal_year, altitude_km
+    );
+}

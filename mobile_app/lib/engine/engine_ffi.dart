@@ -126,6 +126,13 @@ typedef DartCalculateMoonPhase = CMoonPhase Function(
   int, int, int, int, int, double, double
 );
 
+typedef NativeCalculateDeclination = ffi.Double Function(
+  ffi.Double, ffi.Double, ffi.Double, ffi.Double
+);
+typedef DartCalculateDeclination = double Function(
+  double, double, double, double
+);
+
 class LandscapeEngineBridge {
   static ffi.DynamicLibrary? _dylib;
   static bool _nativeAvailable = false;
@@ -135,6 +142,7 @@ class LandscapeEngineBridge {
   static DartCalculateSolarTimes? _calcSolarTimes;
   static DartCalculateLunarTimes? _calcLunarTimes;
   static DartCalculateMoonPhase? _calcMoonPhase;
+  static DartCalculateDeclination? _calcDeclination;
 
   static void initialize() {
     try {
@@ -173,6 +181,11 @@ class LandscapeEngineBridge {
         _calcSolarTimes = _dylib!.lookupFunction<NativeCalculateSolarTimes, DartCalculateSolarTimes>('landscape_calculate_solar_times');
         _calcLunarTimes = _dylib!.lookupFunction<NativeCalculateLunarTimes, DartCalculateLunarTimes>('landscape_calculate_lunar_times');
         _calcMoonPhase = _dylib!.lookupFunction<NativeCalculateMoonPhase, DartCalculateMoonPhase>('landscape_calculate_moon_phase');
+        try {
+          _calcDeclination = _dylib!.lookupFunction<NativeCalculateDeclination, DartCalculateDeclination>('landscape_calculate_magnetic_declination');
+        } catch (_) {
+          _calcDeclination = null;
+        }
         _nativeAvailable = true;
       }
     } catch (e) {
@@ -437,8 +450,9 @@ class LandscapeEngineBridge {
       }
 
       final stars = <ConstellationStar>[];
-      double sumAz = 0.0;
-      double sumAlt = 0.0;
+      double sumE = 0.0;
+      double sumN = 0.0;
+      double sumU = 0.0;
       bool anyAbove = false;
 
       for (final sDef in def.stars) {
@@ -454,12 +468,25 @@ class LandscapeEngineBridge {
           isAboveHorizon: pos.isAboveHorizon,
         ));
 
-        sumAz += pos.azimuth;
-        sumAlt += pos.altitude;
+        final azR = pos.azimuth * math.pi / 180.0;
+        final altR = pos.altitude * math.pi / 180.0;
+        final cosAlt = math.cos(altR);
+        sumE += cosAlt * math.sin(azR);
+        sumN += cosAlt * math.cos(azR);
+        sumU += math.sin(altR);
         if (pos.isAboveHorizon) anyAbove = true;
       }
 
-      final n = stars.isEmpty ? 1 : stars.length;
+      // Compute true spherical centroid on the celestial sphere to prevent
+      // 0°/360° North wraparound errors (e.g. Cassiopeia/Ursa Major jumping South).
+      double centerAz = 0.0;
+      double centerAlt = 0.0;
+      final norm = math.sqrt(sumE * sumE + sumN * sumN + sumU * sumU);
+      if (norm > 1e-6) {
+        centerAz = (math.atan2(sumE, sumN) * 180.0 / math.pi + 360.0) % 360.0;
+        centerAlt = math.asin((sumU / norm).clamp(-1.0, 1.0)) * 180.0 / math.pi;
+      }
+
       results.add(ConstellationData(
         id: def.id,
         name: def.name,
@@ -468,8 +495,8 @@ class LandscapeEngineBridge {
         description: def.description,
         stars: stars,
         lines: def.lines,
-        centerAzimuth: sumAz / n,
-        centerAltitude: sumAlt / n,
+        centerAzimuth: centerAz,
+        centerAltitude: centerAlt,
         isAnyStarAboveHorizon: anyAbove,
       ));
     }
@@ -540,7 +567,12 @@ class LandscapeEngineBridge {
     final x = math.sin(delta) * math.cos(phi) - math.cos(delta) * math.sin(phi) * math.cos(hourAngle);
     double az = (math.atan2(y, x) * 180.0 / math.pi) % 360.0;
     if (az < 0) az += 360.0;
-    return CelestialPosition(azimuth: az, altitude: alt, distance: 1.0, isAboveHorizon: alt > -0.833);
+    double visualAlt = alt;
+    if (alt >= -1.0) {
+      final hRef = math.max(alt, -0.5);
+      visualAlt += (1.02 / math.tan((hRef + 10.3 / (hRef + 5.11)) * math.pi / 180.0)) / 60.0;
+    }
+    return CelestialPosition(azimuth: az, altitude: visualAlt, distance: 1.0, isAboveHorizon: visualAlt > -0.833);
   }
 
   static CelestialPosition _dartMoonPosition(DateTime d, int h, int min, double utcOffset, double lat, double lon) {
@@ -872,5 +904,234 @@ class LandscapeEngineBridge {
       alwaysUp: riseHour == null && setHour == null && alts.isNotEmpty && alts[0] > moonHorizon,
       alwaysDown: riseHour == null && setHour == null && alts.isNotEmpty && alts[0] <= moonHorizon,
     );
+  }
+
+  /// Computes Earth magnetic declination in degrees (East positive, West negative)
+  /// using the full degree-12 NOAA/BGS World Magnetic Model (WMM-2025) on WGS-84.
+  static double calculateMagneticDeclination({
+    required double lat,
+    required double lon,
+    DateTime? date,
+    double? decimalYear,
+    double altitudeKm = 0.0,
+  }) {
+    if (!lat.isFinite || !lon.isFinite || !altitudeKm.isFinite) return 0.0;
+    final double yr;
+    if (decimalYear != null && decimalYear.isFinite) {
+      yr = decimalYear;
+    } else {
+      final d = (date ?? DateTime.now()).toUtc();
+      final start = DateTime.utc(d.year, 1, 1);
+      final next = DateTime.utc(d.year + 1, 1, 1);
+      yr = d.year +
+          d.difference(start).inMilliseconds /
+              next.difference(start).inMilliseconds;
+    }
+
+    if (_nativeAvailable && _calcDeclination != null) {
+      return _calcDeclination!(lat, lon, yr, altitudeKm);
+    }
+    return _dartWmm2025Declination(lat, lon, yr, altitudeKm);
+  }
+
+  // Official NOAA/BGS WMM-2025 degree-12 Gauss coefficients (public domain)
+  // Flat tuples: [n, m, g_nm, h_nm, dg_nm, dh_nm]
+  static const List<List<double>> _wmm2025Coeffs = [
+    [1,  0, -29351.8,     0.0,  12.0,   0.0],
+    [1,  1,  -1410.8,  4545.4,   9.7, -21.5],
+    [2,  0,  -2556.6,     0.0, -11.6,   0.0],
+    [2,  1,   2951.1, -3133.6,  -5.2, -27.7],
+    [2,  2,   1649.3,  -815.1,  -8.0, -12.1],
+    [3,  0,   1361.0,     0.0,  -1.3,   0.0],
+    [3,  1,  -2404.1,   -56.6,  -4.2,   4.0],
+    [3,  2,   1243.8,   237.5,   0.4,  -0.3],
+    [3,  3,    453.6,  -549.5, -15.6,  -4.1],
+    [4,  0,    895.0,     0.0,  -1.6,   0.0],
+    [4,  1,    799.5,   278.6,  -2.4,  -1.1],
+    [4,  2,     55.7,  -133.9,  -6.0,   4.1],
+    [4,  3,   -281.1,   212.0,   5.6,   1.6],
+    [4,  4,     12.1,  -375.6,  -7.0,  -4.4],
+    [5,  0,   -233.2,     0.0,   0.6,   0.0],
+    [5,  1,    368.9,    45.4,   1.4,  -0.5],
+    [5,  2,    187.2,   220.2,   0.0,   2.2],
+    [5,  3,   -138.7,  -122.9,   0.6,   0.4],
+    [5,  4,   -142.0,    43.0,   2.2,   1.7],
+    [5,  5,     20.9,   106.1,   0.9,   1.9],
+    [6,  0,     64.4,     0.0,  -0.2,   0.0],
+    [6,  1,     63.8,   -18.4,  -0.4,   0.3],
+    [6,  2,     76.9,    16.8,   0.9,  -1.6],
+    [6,  3,   -115.7,    48.8,   1.2,  -0.4],
+    [6,  4,    -40.9,   -59.8,  -0.9,   0.9],
+    [6,  5,     14.9,    10.9,   0.3,   0.7],
+    [6,  6,    -60.7,    72.7,   0.9,   0.9],
+    [7,  0,     79.5,     0.0,   0.0,   0.0],
+    [7,  1,    -77.0,   -48.9,  -0.1,   0.6],
+    [7,  2,     -8.8,   -14.4,  -0.1,   0.5],
+    [7,  3,     59.3,    -1.0,   0.5,  -0.8],
+    [7,  4,     15.8,    23.4,  -0.1,   0.0],
+    [7,  5,      2.5,    -7.4,  -0.8,  -1.0],
+    [7,  6,    -11.1,   -25.1,  -0.8,   0.6],
+    [7,  7,     14.2,    -2.3,   0.8,  -0.2],
+    [8,  0,     23.2,     0.0,  -0.1,   0.0],
+    [8,  1,     10.8,     7.1,   0.2,  -0.2],
+    [8,  2,    -17.5,   -12.6,   0.0,   0.5],
+    [8,  3,      2.0,    11.4,   0.5,  -0.4],
+    [8,  4,    -21.7,    -9.7,  -0.1,   0.4],
+    [8,  5,     16.9,    12.7,   0.3,  -0.5],
+    [8,  6,     15.0,     0.7,   0.2,  -0.6],
+    [8,  7,    -16.8,    -5.2,   0.0,   0.3],
+    [8,  8,      0.9,     3.9,   0.2,   0.2],
+    [9,  0,      4.6,     0.0,   0.0,   0.0],
+    [9,  1,      7.8,   -24.8,  -0.1,  -0.3],
+    [9,  2,      3.0,    12.2,   0.1,   0.3],
+    [9,  3,     -0.2,     8.3,   0.3,  -0.3],
+    [9,  4,     -2.5,    -3.3,  -0.3,   0.3],
+    [9,  5,    -13.1,    -5.2,   0.0,   0.2],
+    [9,  6,      2.4,     7.2,   0.3,  -0.1],
+    [9,  7,      8.6,    -0.6,  -0.1,  -0.2],
+    [9,  8,     -8.7,     0.8,   0.1,   0.4],
+    [9,  9,    -12.9,    10.0,  -0.1,   0.1],
+    [10, 0,     -1.3,     0.0,   0.1,   0.0],
+    [10, 1,     -6.4,     3.3,   0.0,   0.0],
+    [10, 2,      0.2,     0.0,   0.1,   0.0],
+    [10, 3,      2.0,     2.4,   0.1,  -0.2],
+    [10, 4,     -1.0,     5.3,   0.0,   0.1],
+    [10, 5,     -0.6,    -9.1,  -0.3,  -0.1],
+    [10, 6,     -0.9,     0.4,   0.0,   0.1],
+    [10, 7,      1.5,    -4.2,  -0.1,   0.0],
+    [10, 8,      0.9,    -3.8,  -0.1,  -0.1],
+    [10, 9,     -2.7,     0.9,   0.0,   0.2],
+    [10, 10,    -3.9,    -9.1,   0.0,   0.0],
+    [11, 0,      2.9,     0.0,   0.0,   0.0],
+    [11, 1,     -1.5,     0.0,   0.0,   0.0],
+    [11, 2,     -2.5,     2.9,   0.0,   0.1],
+    [11, 3,      2.4,    -0.6,   0.0,   0.0],
+    [11, 4,     -0.6,     0.2,   0.0,   0.1],
+    [11, 5,     -0.1,     0.5,  -0.1,   0.0],
+    [11, 6,     -0.6,    -0.3,   0.0,   0.0],
+    [11, 7,     -0.1,    -1.2,   0.0,   0.1],
+    [11, 8,      1.1,    -1.7,  -0.1,   0.0],
+    [11, 9,     -1.0,    -2.9,   0.1,   0.0],
+    [11, 10,    -0.2,    -1.8,  -0.1,   0.0],
+    [11, 11,     2.6,    -2.3,  -0.1,   0.0],
+    [12, 0,     -2.0,     0.0,   0.0,   0.0],
+    [12, 1,     -0.2,    -1.3,   0.0,   0.0],
+    [12, 2,      0.3,     0.7,   0.0,   0.0],
+    [12, 3,      1.2,     1.0,   0.0,  -0.1],
+    [12, 4,     -1.3,    -1.4,   0.0,   0.1],
+    [12, 5,      0.6,     0.0,   0.0,   0.0],
+    [12, 6,      0.6,     0.6,   0.1,   0.0],
+    [12, 7,      0.5,    -0.1,   0.0,   0.0],
+    [12, 8,     -0.1,     0.8,   0.0,   0.0],
+    [12, 9,     -0.4,     0.1,   0.0,   0.0],
+    [12, 10,    -0.2,    -1.0,  -0.1,   0.0],
+    [12, 11,    -1.3,     0.1,   0.0,   0.0],
+    [12, 12,    -0.7,     0.2,  -0.1,  -0.1],
+  ];
+
+  static double _dartWmm2025Declination(
+    double latDeg,
+    double lonDeg,
+    double decimalYear,
+    double altitudeKm,
+  ) {
+    const maxDeg = 12;
+    const aWgs = 6378.137;
+    const fWgs = 1.0 / 298.257223563;
+    const e2Wgs = fWgs * (2.0 - fWgs);
+    const aRef = 6371.2;
+
+    final latClamped = latDeg.clamp(-89.99, 89.99);
+    final dt = (decimalYear - 2025.0).clamp(-5.0, 10.0);
+
+    final phi = latClamped * math.pi / 180.0;
+    final lam = lonDeg * math.pi / 180.0;
+    final sinPhi = math.sin(phi);
+    final cosPhi = math.cos(phi);
+
+    final rc = aWgs / math.sqrt(1.0 - e2Wgs * sinPhi * sinPhi);
+    final xp = (rc + altitudeKm) * cosPhi;
+    final zp = (rc * (1.0 - e2Wgs) + altitudeKm) * sinPhi;
+    final r = math.sqrt(xp * xp + zp * zp);
+    final sinPhiGc = zp / r;
+    final cosPhiGc = xp / r;
+
+    final p = List<List<double>>.generate(
+      maxDeg + 1,
+      (_) => List<double>.filled(maxDeg + 1, 0.0),
+    );
+    final dp = List<List<double>>.generate(
+      maxDeg + 1,
+      (_) => List<double>.filled(maxDeg + 1, 0.0),
+    );
+    p[0][0] = 1.0;
+
+    for (int n = 1; n <= maxDeg; n++) {
+      for (int m = 0; m <= n; m++) {
+        if (m == n) {
+          p[n][m] = cosPhiGc * p[n - 1][m - 1];
+          dp[n][m] = cosPhiGc * dp[n - 1][m - 1] - sinPhiGc * p[n - 1][m - 1];
+          if (n > 1) {
+            final s = math.sqrt((2 * n - 1) / (2 * n));
+            p[n][m] *= s;
+            dp[n][m] *= s;
+          }
+        } else if (m == n - 1) {
+          final s = math.sqrt(2 * n - 1);
+          p[n][m] = s * sinPhiGc * p[n - 1][m];
+          dp[n][m] = s * (sinPhiGc * dp[n - 1][m] + cosPhiGc * p[n - 1][m]);
+        } else {
+          final denom = ((n - m) * (n + m)).toDouble();
+          final k1 = math.sqrt(((2 * n - 1) * (2 * n - 1)) / denom);
+          final k2 = math.sqrt(((n - 1 - m) * (n - 1 + m)) / denom);
+          p[n][m] = k1 * sinPhiGc * p[n - 1][m] - k2 * p[n - 2][m];
+          dp[n][m] = k1 * (sinPhiGc * dp[n - 1][m] + cosPhiGc * p[n - 1][m]) -
+              k2 * dp[n - 2][m];
+        }
+      }
+    }
+
+    final cosM = List<double>.filled(maxDeg + 1, 0.0);
+    final sinM = List<double>.filled(maxDeg + 1, 0.0);
+    cosM[0] = 1.0;
+    cosM[1] = math.cos(lam);
+    sinM[1] = math.sin(lam);
+    for (int m = 2; m <= maxDeg; m++) {
+      cosM[m] = cosM[m - 1] * cosM[1] - sinM[m - 1] * sinM[1];
+      sinM[m] = sinM[m - 1] * cosM[1] + cosM[m - 1] * sinM[1];
+    }
+
+    final ratio = aRef / r;
+    final rpow = List<double>.filled(maxDeg + 1, 0.0);
+    rpow[0] = ratio * ratio;
+    for (int n = 1; n <= maxDeg; n++) {
+      rpow[n] = rpow[n - 1] * ratio;
+    }
+
+    double bxGc = 0.0;
+    double byGc = 0.0;
+    double bzGc = 0.0;
+
+    for (final c in _wmm2025Coeffs) {
+      final n = c[0].toInt();
+      final m = c[1].toInt();
+      final gnm = c[2] + dt * c[4];
+      final hnm = c[3] + dt * c[5];
+      final cTerm = gnm * cosM[m] + hnm * sinM[m];
+      final sTerm = gnm * sinM[m] - hnm * cosM[m];
+      final rp = rpow[n];
+
+      bxGc -= rp * cTerm * dp[n][m];
+      if (cosPhiGc.abs() > 1e-10) {
+        byGc += rp * m * sTerm * p[n][m] / cosPhiGc;
+      }
+      bzGc -= rp * (n + 1) * cTerm * p[n][m];
+    }
+
+    final psi = math.atan2(sinPhiGc, cosPhiGc) - phi;
+    final bx = bxGc * math.cos(psi) - bzGc * math.sin(psi);
+    final by = byGc;
+
+    return math.atan2(by, bx) * 180.0 / math.pi;
   }
 }

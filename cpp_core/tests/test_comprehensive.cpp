@@ -251,6 +251,20 @@ void test_c_abi_comprehensive() {
     int zero_max = landscape_calculate_moon_trajectory(2026, 9, 25, 7.0, 21.0285, 105.8542, 60, moon_buf, 0);
     assert(zero_max == 0);
 
+    // 5. WMM-2025 Magnetic Declination vs official NOAA 2027.5 test values
+    double d_n80 = landscape_calculate_magnetic_declination(80.0, 0.0, 2027.5, 0.0);
+    assert(std::abs(d_n80 - 2.59) < 0.05);
+    double d_eq = landscape_calculate_magnetic_declination(0.0, 120.0, 2027.5, 0.0);
+    assert(std::abs(d_eq - (-0.24)) < 0.05);
+    double d_s80 = landscape_calculate_magnetic_declination(-80.0, 240.0, 2027.5, 0.0);
+    assert(std::abs(d_s80 - 68.49) < 0.05);
+    double d_tokyo = landscape_calculate_magnetic_declination(35.68, 139.65, 2026.5, 0.0);
+    assert(d_tokyo < -7.0 && d_tokyo > -9.0);
+    double d_nyc = landscape_calculate_magnetic_declination(40.71, -74.01, 2026.5, 0.0);
+    assert(d_nyc < -11.5 && d_nyc > -13.5);
+    double d_nan = landscape_calculate_magnetic_declination(NAN, 0.0, 2026.5, 0.0);
+    assert(d_nan == 0.0);
+
     std::cout << "  ✓ Comprehensive C ABI & engine utility tests PASSED!" << std::endl;
 }
 

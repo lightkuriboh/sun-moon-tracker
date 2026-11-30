@@ -36,5 +36,26 @@ assert(decLondon > -3.0 && decLondon < 4.0, `London declination unexpected: ${de
 const decInvalid = getDeclination(NaN, NaN);
 assert(decInvalid === 0, `Invalid input should return 0, got ${decInvalid}`);
 
+console.log("[TEST 2] Official NOAA WMM-2025 Benchmark Test Values (Epoch 2027.5)...");
+const noaaCases = [
+    { lat: 80.0, lon: 0.0, alt: 0.0, year: 2027.5, expected: 2.59 },
+    { lat: 0.0, lon: 120.0, alt: 0.0, year: 2027.5, expected: -0.24 },
+    { lat: -80.0, lon: 240.0, alt: 0.0, year: 2027.5, expected: 68.49 },
+    { lat: 80.0, lon: 0.0, alt: 100.0, year: 2027.5, expected: 2.16 },
+    { lat: 0.0, lon: 120.0, alt: 100.0, year: 2027.5, expected: -0.23 },
+    { lat: -80.0, lon: 240.0, alt: 100.0, year: 2027.5, expected: 67.93 }
+];
+for (const tc of noaaCases) {
+    const got = getDeclination(tc.lat, tc.lon, tc.year, tc.alt);
+    console.log(`  (${tc.lat}, ${tc.lon}, h=${tc.alt}km): got=${got.toFixed(3)}°, expected=${tc.expected}°`);
+    assert(Math.abs(got - tc.expected) < 0.05, `NOAA WMM2025 mismatch at (${tc.lat},${tc.lon}): got ${got}, expected ${tc.expected}`);
+}
+
+// Verify Tokyo & New York accuracy (where truncated degree-3 model previously had ~3-4° error)
+const decTokyo = getDeclination(35.68, 139.65, 2026.5);
+assert(decTokyo > -8.5 && decTokyo < -7.2, `Tokyo declination unexpected: ${decTokyo}`);
+const decNyc = getDeclination(40.71, -74.01, 2026.5);
+assert(decNyc > -13.2 && decNyc < -11.8, `NYC declination unexpected: ${decNyc}`);
+
 console.log("  ✓ All Declination benchmark tests PASSED!\n");
 console.log(">>> ALL DECLINATION TESTS PASSED! <<<");
